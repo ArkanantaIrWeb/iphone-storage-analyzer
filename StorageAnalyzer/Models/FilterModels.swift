@@ -1,0 +1,495 @@
+import Foundation
+
+/// Controls how scanned media items are grouped chronologically.
+enum TimeGroupingMode: String, CaseIterable, Identifiable, Equatable {
+    case allDates
+    case byMonth
+    case byDay
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .allDates:
+            return "All Dates"
+        case .byMonth:
+            return "By Month"
+        case .byDay:
+            return "By Day"
+        }
+    }
+}
+
+/// Inclusive calendar-day date range filter.
+struct DateRangeFilter: Equatable, Hashable {
+    var startDate: Date
+    var endDate: Date
+
+    func normalizedBounds(calendar: Calendar = .current) -> ClosedRange<Date> {
+        let earlier = min(startDate, endDate)
+        let later = max(startDate, endDate)
+        let start = calendar.startOfDay(for: earlier)
+        let endStart = calendar.startOfDay(for: later)
+        let end = calendar.date(byAdding: DateComponents(day: 1, second: -1), to: endStart) ?? later
+        return start...end
+    }
+
+    func contains(_ date: Date?, calendar: Calendar = .current) -> Bool {
+        guard let date = date else { return false }
+        return normalizedBounds(calendar: calendar).contains(date)
+    }
+
+    var compactTitle: String {
+        let earlier = min(startDate, endDate)
+        let later = max(startDate, endDate)
+        return "\(Self.shortFormatter.string(from: earlier)) – \(Self.shortFormatter.string(from: later))"
+    }
+
+    private static let shortFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMM d"
+        return formatter
+    }()
+}
+
+/// File-size filter presets plus a custom min/max megabyte range.
+enum SizeFilter: Equatable, Hashable {
+    case all
+    case over10MB
+    case over50MB
+    case over100MB
+    case over500MB
+    case over1GB
+    case custom(minMB: Double?, maxMB: Double?)
+
+    static let bytesPerMB: Double = 1_000_000
+    static let bytesPerGB: Double = 1_000_000_000
+
+    static var presets: [SizeFilter] {
+        [.all, .over10MB, .over50MB, .over100MB, .over500MB, .over1GB]
+    }
+
+    var isActive: Bool {
+        switch self {
+        case .all:
+            return false
+        case .custom(let minMB, let maxMB):
+            return minMB != nil || maxMB != nil
+        default:
+            return true
+        }
+    }
+
+    var chipTitle: String {
+        switch self {
+        case .all:
+            return "All Sizes"
+        case .over10MB:
+            return "> 10 MB"
+        case .over50MB:
+            return "> 50 MB"
+        case .over100MB:
+            return "> 100 MB"
+        case .over500MB:
+            return "> 500 MB"
+        case .over1GB:
+            return "> 1 GB"
+        case .custom(let minMB, let maxMB):
+            switch (minMB, maxMB) {
+            case let (min?, max?):
+                return "\(Self.formatMB(min))–\(Self.formatMB(max)) MB"
+            case let (min?, nil):
+                return "> \(Self.formatMB(min)) MB"
+            case let (nil, max?):
+                return "< \(Self.formatMB(max)) MB"
+            case (nil, nil):
+                return "Custom Size"
+            }
+        }
+    }
+
+    func matches(_ fileSize: Int64) -> Bool {
+        switch self {
+        case .all:
+            return true
+        case .over10MB:
+            return fileSize > Int64(10 * Self.bytesPerMB)
+        case .over50MB:
+            return fileSize > Int64(50 * Self.bytesPerMB)
+        case .over100MB:
+            return fileSize > Int64(100 * Self.bytesPerMB)
+        case .over500MB:
+            return fileSize > Int64(500 * Self.bytesPerMB)
+        case .over1GB:
+            return fileSize > Int64(Self.bytesPerGB)
+        case .custom(let minMB, let maxMB):
+            let minBytes = minMB.map { Int64(($0 * Self.bytesPerMB).rounded()) }
+            let maxBytes = maxMB.map { Int64(($0 * Self.bytesPerMB).rounded()) }
+            if let minBytes = minBytes, fileSize < minBytes {
+                return false
+            }
+            if let maxBytes = maxBytes, fileSize > maxBytes {
+                return false
+            }
+            return true
+        }
+    }
+
+    private static func formatMB(_ value: Double) -> String {
+        if value.truncatingRemainder(dividingBy: 1) == 0 {
+            return String(Int(value))
+        }
+        return String(format: "%.1f", value)
+    }
+}
+
+/// Filters media items by their detected PhotoKit subtype.
+enum MediaTypeFilter: String, CaseIterable, Identifiable, Equatable {
+    case all
+    case videos
+    case photos
+    case screenshots
+    case screenRecordings
+    case livePhotos
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all:
+            return "All"
+        case .videos:
+            return "Videos"
+        case .photos:
+            return "Photos"
+        case .screenshots:
+            return "Screenshots"
+        case .screenRecordings:
+            return "Screen Recordings"
+        case .livePhotos:
+            return "Live Photos"
+        }
+    }
+
+    var systemImageName: String {
+        switch self {
+        case .all:
+            return "square.stack"
+        case .videos:
+            return "video"
+        case .photos:
+            return "photo"
+        case .screenshots:
+            return "camera.viewfinder"
+        case .screenRecordings:
+            return "record.circle"
+        case .livePhotos:
+            return "livephoto"
+        }
+    }
+
+    func matches(_ item: MediaItem) -> Bool {
+        switch self {
+        case .all:
+            return true
+        case .videos:
+            return item.kind == .video
+        case .photos:
+            return item.kind == .photo
+        case .screenshots:
+            return item.kind == .screenshot
+        case .screenRecordings:
+            return item.kind == .screenRecording
+        case .livePhotos:
+            return item.kind == .livePhoto
+        }
+    }
+}
+
+/// Controls whether iCloud-offloaded items are included alongside locally stored items.
+enum StorageLocationFilter: String, CaseIterable, Identifiable, Equatable {
+    case includeICloud
+    case localOnly
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .includeICloud:
+            return "Include iCloud"
+        case .localOnly:
+            return "Local Only"
+        }
+    }
+
+    var systemImageName: String {
+        switch self {
+        case .includeICloud:
+            return "icloud"
+        case .localOnly:
+            return "internaldrive"
+        }
+    }
+
+    func matches(_ item: MediaItem) -> Bool {
+        switch self {
+        case .includeICloud:
+            return true
+        case .localOnly:
+            return item.isLocallyAvailable
+        }
+    }
+}
+
+/// Sorting modes for filtered media items.
+enum MediaSortOrder: String, CaseIterable, Identifiable, Equatable {
+    case largestFirst
+    case smallestFirst
+    case newestFirst
+    case oldestFirst
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .largestFirst:
+            return "Largest First"
+        case .smallestFirst:
+            return "Smallest First"
+        case .newestFirst:
+            return "Newest First"
+        case .oldestFirst:
+            return "Oldest First"
+        }
+    }
+}
+
+/// Switches between 3-column thumbnail grid and detailed metadata list.
+enum GalleryDisplayMode: String, CaseIterable, Identifiable, Equatable {
+    case grid
+    case list
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .grid:
+            return "Grid"
+        case .list:
+            return "List"
+        }
+    }
+
+    var systemImageName: String {
+        switch self {
+        case .grid:
+            return "square.grid.3x3"
+        case .list:
+            return "list.bullet"
+        }
+    }
+}
+
+/// Represents a chronological section (Month or Day) with aggregated storage stats.
+struct MediaSection: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let items: [MediaItem]
+    let totalBytes: Int64
+
+    var formattedTotalSize: String {
+        MediaSizeFormatter.string(fromByteCount: totalBytes)
+    }
+
+    var itemIDs: Set<String> {
+        Set(items.map(\.id))
+    }
+}
+
+/// Represents one category slice inside the segmented iPhone Storage header bar.
+struct StorageSegment: Identifiable, Equatable {
+    let kind: MediaKind
+    let bytes: Int64
+    let count: Int
+    let fraction: Double
+
+    var id: MediaKind { kind }
+
+    var formattedSize: String {
+        MediaSizeFormatter.string(fromByteCount: bytes)
+    }
+}
+
+/// Pure, testable multi-dimensional filtering, sorting, and grouping engine.
+struct FilterCriteria: Equatable {
+    var timeGroupingMode: TimeGroupingMode = .allDates
+    var dateRange: DateRangeFilter?
+    var sizeFilter: SizeFilter = .all
+    var mediaType: MediaTypeFilter = .all
+    var storageLocation: StorageLocationFilter = .includeICloud
+    var sortOrder: MediaSortOrder = .largestFirst
+
+    var hasActiveFilters: Bool {
+        dateRange != nil ||
+        sizeFilter.isActive ||
+        mediaType != .all ||
+        storageLocation != .includeICloud
+    }
+
+    func apply(to sourceItems: [MediaItem], calendar: Calendar = .current) -> [MediaItem] {
+        let filtered = sourceItems.filter { item in
+            guard mediaType.matches(item) else { return false }
+            guard storageLocation.matches(item) else { return false }
+            guard sizeFilter.matches(item.fileSize) else { return false }
+            if let dateRange = dateRange, !dateRange.contains(item.creationDate, calendar: calendar) {
+                return false
+            }
+            return true
+        }
+
+        return sort(filtered)
+    }
+
+    func buildSections(from sortedItems: [MediaItem], calendar: Calendar = .current) -> [MediaSection] {
+        guard timeGroupingMode != .allDates else {
+            let total = sortedItems.reduce(into: Int64(0)) { $0 += $1.fileSize }
+            return [
+                MediaSection(
+                    id: "all",
+                    title: "All Media",
+                    items: sortedItems,
+                    totalBytes: total
+                )
+            ]
+        }
+
+        var buckets: [Date: [MediaItem]] = [:]
+        var unknownDateItems: [MediaItem] = []
+
+        for item in sortedItems {
+            guard let date = item.creationDate else {
+                unknownDateItems.append(item)
+                continue
+            }
+            let keyDate: Date
+            switch timeGroupingMode {
+            case .byMonth:
+                let components = calendar.dateComponents([.year, .month], from: date)
+                keyDate = calendar.date(from: components) ?? calendar.startOfDay(for: date)
+            case .byDay:
+                keyDate = calendar.startOfDay(for: date)
+            case .allDates:
+                keyDate = date
+            }
+            buckets[keyDate, default: []].append(item)
+        }
+
+        let ascendingSections = (sortOrder == .oldestFirst)
+        let sortedKeys = buckets.keys.sorted { lhs, rhs in
+            ascendingSections ? lhs < rhs : lhs > rhs
+        }
+
+        var sections: [MediaSection] = sortedKeys.map { keyDate in
+            let groupItems = buckets[keyDate] ?? []
+            let totalBytes = groupItems.reduce(into: Int64(0)) { $0 += $1.fileSize }
+            let title: String
+            let idPrefix: String
+            switch timeGroupingMode {
+            case .byMonth:
+                title = Self.monthFormatter.string(from: keyDate)
+                idPrefix = "month"
+            case .byDay:
+                title = Self.dayFormatter.string(from: keyDate)
+                idPrefix = "day"
+            case .allDates:
+                title = "All Media"
+                idPrefix = "all"
+            }
+            return MediaSection(
+                id: "\(idPrefix)-\(Int(keyDate.timeIntervalSince1970))",
+                title: title,
+                items: groupItems,
+                totalBytes: totalBytes
+            )
+        }
+
+        if !unknownDateItems.isEmpty {
+            let totalBytes = unknownDateItems.reduce(into: Int64(0)) { $0 += $1.fileSize }
+            sections.append(
+                MediaSection(
+                    id: "unknown-date",
+                    title: "Unknown Date",
+                    items: unknownDateItems,
+                    totalBytes: totalBytes
+                )
+            )
+        }
+
+        return sections
+    }
+
+    static func storageSegments(from items: [MediaItem]) -> [StorageSegment] {
+        var bytesByKind: [MediaKind: Int64] = [:]
+        var countByKind: [MediaKind: Int] = [:]
+        var grandTotal: Int64 = 0
+
+        for item in items {
+            bytesByKind[item.kind, default: 0] += item.fileSize
+            countByKind[item.kind, default: 0] += 1
+            grandTotal += item.fileSize
+        }
+
+        let displayOrder: [MediaKind] = [.video, .photo, .livePhoto, .screenshot, .screenRecording]
+        return displayOrder.compactMap { kind in
+            let count = countByKind[kind, default: 0]
+            let bytes = bytesByKind[kind, default: 0]
+            guard count > 0 else { return nil }
+            let fraction = grandTotal > 0 ? Double(bytes) / Double(grandTotal) : 0
+            return StorageSegment(kind: kind, bytes: bytes, count: count, fraction: fraction)
+        }
+    }
+
+    private func sort(_ items: [MediaItem]) -> [MediaItem] {
+        items.sorted { lhs, rhs in
+            switch sortOrder {
+            case .largestFirst:
+                if lhs.fileSize != rhs.fileSize {
+                    return lhs.fileSize > rhs.fileSize
+                }
+                return (lhs.creationDate ?? .distantPast) > (rhs.creationDate ?? .distantPast)
+            case .smallestFirst:
+                if lhs.fileSize != rhs.fileSize {
+                    return lhs.fileSize < rhs.fileSize
+                }
+                return (lhs.creationDate ?? .distantPast) > (rhs.creationDate ?? .distantPast)
+            case .newestFirst:
+                let lDate = lhs.creationDate ?? .distantPast
+                let rDate = rhs.creationDate ?? .distantPast
+                if lDate != rDate {
+                    return lDate > rDate
+                }
+                return lhs.fileSize > rhs.fileSize
+            case .oldestFirst:
+                let lDate = lhs.creationDate ?? .distantFuture
+                let rDate = rhs.creationDate ?? .distantFuture
+                if lDate != rDate {
+                    return lDate < rDate
+                }
+                return lhs.fileSize > rhs.fileSize
+            }
+        }
+    }
+
+    private static let monthFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMMM yyyy"
+        return formatter
+    }()
+
+    private static let dayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .long
+        formatter.timeStyle = .none
+        return formatter
+    }()
+}

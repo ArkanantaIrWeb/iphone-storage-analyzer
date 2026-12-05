@@ -1,0 +1,402 @@
+import AVKit
+import Photos
+import SwiftUI
+
+/// Full-screen media inspection modal supporting zoomable photos, native `AVPlayer` video playback,
+/// in-preview selection toggling, and exact PhotoKit/AVFoundation metadata.
+struct MediaPreviewSheetView: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var viewModel: GalleryViewModel
+
+    let item: MediaItem
+
+    @State private var fullImage: UIImage?
+    @State private var player: AVPlayer?
+    @State private var metadata: MediaInspectionMetadata?
+    @State private var activeRequestID: PHImageRequestID = PHInvalidImageRequestID
+    @State private var downloadProgress: Double?
+    @State private var isLoadingMedia = true
+    @State private var isShowingMetadata = true
+
+    private var isVideoKind: Bool {
+        item.kind == .video || item.kind == .screenRecording
+    }
+
+    private var isSelected: Bool {
+        viewModel.isSelected(item)
+    }
+
+    private static let detailDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            mediaContentView
+                .ignoresSafeArea(edges: isVideoKind ? [] : .all)
+
+            VStack(spacing: 0) {
+                topBar
+                Spacer()
+                bottomInspectionPanel
+            }
+        }
+        .preferredColorScheme(.dark)
+        .onAppear {
+            loadMediaAndMetadata()
+        }
+        .onDisappear {
+            cleanupResources()
+        }
+    }
+
+    // MARK: - Media Viewport
+
+    @ViewBuilder
+    private var mediaContentView: some View {
+        if isVideoKind {
+            if let player = player {
+                VideoPlayer(player: player)
+            } else {
+                loadingPlaceholder
+            }
+        } else {
+            if let fullImage = fullImage {
+                ZoomableImageView(image: fullImage)
+            } else {
+                loadingPlaceholder
+            }
+        }
+    }
+
+    private var loadingPlaceholder: some View {
+        VStack(spacing: 12) {
+            ProgressView()
+                .tint(.white)
+                .scaleEffect(1.15)
+
+            if let progress = downloadProgress, progress < 1.0 {
+                Text("Downloading from iCloud… \(Int((progress * 100).rounded()))%")
+                    .font(.system(size: 13, weight: .medium).monospacedDigit())
+                    .foregroundColor(.white.opacity(0.85))
+            } else if isLoadingMedia {
+                Text(isVideoKind ? "Preparing Video…" : "Loading Full Resolution…")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(.white.opacity(0.75))
+            }
+        }
+        .padding(18)
+        .background(.ultraThinMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    // MARK: - Top Controls
+
+    private var topBar: some View {
+        HStack(spacing: 12) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 36, height: 36)
+                    .background(.ultraThinMaterial)
+                    .clipShape(Circle())
+            }
+            .accessibilityLabel("Close Preview")
+
+            Spacer()
+
+            HStack(spacing: 6) {
+                Image(systemName: item.kind.systemImageName)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(item.kind.displayName)
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(.ultraThinMaterial)
+            .clipShape(Capsule())
+
+            Spacer()
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    isShowingMetadata.toggle()
+                }
+            } label: {
+                Image(systemName: isShowingMetadata ? "info.circle.fill" : "info.circle")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 36, height: 36)
+                    .background(.ultraThinMaterial)
+                    .clipShape(Circle())
+            }
+            .accessibilityLabel("Toggle Metadata Details")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+    }
+
+    // MARK: - Bottom Selection & Metadata Panel
+
+    private var bottomInspectionPanel: some View {
+        VStack(spacing: 10) {
+            if isShowingMetadata {
+                metadataCard
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            Button {
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
+                    viewModel.toggleSelection(for: item)
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 18, weight: .semibold))
+                    Text(isSelected ? "Selected" : "Select for Deletion")
+                        .font(.system(size: 16, weight: .semibold))
+                }
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(
+                    Capsule()
+                        .fill(isSelected ? Color(UIColor.systemBlue) : Color.white.opacity(0.18))
+                )
+                .overlay(
+                    Capsule()
+                        .stroke(isSelected ? Color.clear : Color.white.opacity(0.35), lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 16)
+    }
+
+    private var metadataCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(metadata?.fileName ?? "Loading filename…")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+
+                Spacer()
+
+                HStack(spacing: 4) {
+                    Image(systemName: item.isLocallyAvailable ? "internaldrive" : "icloud")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(item.isLocallyAvailable ? "On Device" : "iCloud")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundColor(item.isLocallyAvailable ? Color(UIColor.systemGreen) : Color(UIColor.systemBlue))
+            }
+
+            Divider()
+                .background(Color.white.opacity(0.15))
+
+            VStack(spacing: 6) {
+                metadataRow(
+                    label: "Exact Size",
+                    value: "\(item.formattedFileSize) (\(item.formattedExactBytes))"
+                )
+
+                metadataRow(
+                    label: "Dimensions",
+                    value: item.formattedDimensions.isEmpty ? "—" : "\(item.formattedDimensions) px"
+                )
+
+                if isVideoKind {
+                    metadataRow(
+                        label: "Frame Rate",
+                        value: metadata?.formattedFrameRate ?? "—"
+                    )
+                }
+
+                metadataRow(
+                    label: "Created",
+                    value: item.creationDate.map { Self.detailDateFormatter.string(from: $0) } ?? "Unknown"
+                )
+            }
+        }
+        .padding(14)
+        .background(.ultraThinMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.white.opacity(0.16), lineWidth: 0.5)
+        )
+    }
+
+    private func metadataRow(label: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(.white.opacity(0.68))
+
+            Spacer()
+
+            Text(value)
+                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .foregroundColor(.white)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    // MARK: - Loading & Cleanup
+
+    private func loadMediaAndMetadata() {
+        isLoadingMedia = true
+
+        Task {
+            let inspected = await viewModel.inspectMetadata(for: item)
+            metadata = inspected
+        }
+
+        if isVideoKind {
+            activeRequestID = viewModel.loadPlayerItem(
+                for: item,
+                progressHandler: { progress in
+                    downloadProgress = progress
+                },
+                completion: { playerItem in
+                    isLoadingMedia = false
+                    downloadProgress = nil
+                    activeRequestID = PHInvalidImageRequestID
+                    guard let playerItem = playerItem else { return }
+
+                    let avPlayer = AVPlayer(playerItem: playerItem)
+                    self.player = avPlayer
+                    avPlayer.play()
+
+                    if metadata?.frameRate == nil {
+                        playerItem.asset.loadTracks(withMediaType: .video) { tracks, _ in
+                            let fps = tracks?.first?.nominalFrameRate
+                            guard let fps = fps, fps > 0 else { return }
+                            DispatchQueue.main.async {
+                                let currentName = self.metadata?.fileName ?? "Video"
+                                self.metadata = MediaInspectionMetadata(fileName: currentName, frameRate: fps)
+                            }
+                        }
+                    }
+                }
+            )
+        } else {
+            activeRequestID = viewModel.loadFullResolutionImage(
+                for: item,
+                progressHandler: { progress in
+                    downloadProgress = progress
+                },
+                completion: { image, isDegraded in
+                    if let image = image {
+                        fullImage = image
+                    }
+                    if !isDegraded {
+                        isLoadingMedia = false
+                        downloadProgress = nil
+                        activeRequestID = PHInvalidImageRequestID
+                    }
+                }
+            )
+        }
+    }
+
+    private func cleanupResources() {
+        if activeRequestID != PHInvalidImageRequestID {
+            viewModel.cancelThumbnailRequest(activeRequestID)
+            activeRequestID = PHInvalidImageRequestID
+        }
+        player?.pause()
+        player?.replaceCurrentItem(with: nil)
+        player = nil
+        fullImage = nil
+    }
+}
+
+// MARK: - UIScrollView Pinch & Double-Tap Zoom View
+
+private struct ZoomableImageView: UIViewRepresentable {
+    let image: UIImage
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> UIScrollView {
+        let scrollView = UIScrollView()
+        scrollView.backgroundColor = .clear
+        scrollView.delegate = context.coordinator
+        scrollView.minimumZoomScale = 1.0
+        scrollView.maximumZoomScale = 5.0
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.bouncesZoom = true
+
+        let imageView = UIImageView(image: image)
+        imageView.contentMode = .scaleAspectFit
+        imageView.clipsToBounds = true
+        imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        imageView.frame = scrollView.bounds
+
+        scrollView.addSubview(imageView)
+        context.coordinator.imageView = imageView
+        context.coordinator.scrollView = scrollView
+
+        let doubleTap = UITapGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleDoubleTap(_:))
+        )
+        doubleTap.numberOfTapsRequired = 2
+        scrollView.addGestureRecognizer(doubleTap)
+
+        return scrollView
+    }
+
+    func updateUIView(_ uiView: UIScrollView, context: Context) {
+        if context.coordinator.imageView?.image !== image {
+            context.coordinator.imageView?.image = image
+            uiView.setZoomScale(1.0, animated: false)
+        }
+        if uiView.zoomScale == 1.0 {
+            context.coordinator.imageView?.frame = uiView.bounds
+        }
+    }
+
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        weak var imageView: UIImageView?
+        weak var scrollView: UIScrollView?
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? {
+            imageView
+        }
+
+        @objc func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+            guard let scrollView = scrollView else { return }
+            if scrollView.zoomScale > 1.05 {
+                scrollView.setZoomScale(1.0, animated: true)
+            } else {
+                let point = gesture.location(in: imageView)
+                let zoomScale: CGFloat = 2.5
+                let width = scrollView.bounds.width / zoomScale
+                let height = scrollView.bounds.height / zoomScale
+                let zoomRect = CGRect(
+                    x: point.x - width / 2,
+                    y: point.y - height / 2,
+                    width: width,
+                    height: height
+                )
+                scrollView.zoom(to: zoomRect, animated: true)
+            }
+        }
+    }
+}

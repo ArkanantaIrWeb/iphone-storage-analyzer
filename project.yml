@@ -1,0 +1,29 @@
+name: StorageAnalyzer
+options:
+  bundleIdPrefix: com.storageanalyzer
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.5"
+    IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+targets:
+  StorageAnalyzer:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: StorageAnalyzer
+    settings:
+      base:
+        INFOPLIST_FILE: StorageAnalyzer/Resources/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.storageanalyzer.app
+        TARGETED_DEVICE_FAMILY: "1,2"
+  StorageAnalyzerTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: StorageAnalyzerTests
+    dependencies:
+      - target: StorageAnalyzer

@@ -1,0 +1,588 @@
+import AVFoundation
+import Foundation
+import Photos
+import UIKit
+
+/// Represents the current lifecycle phase of the PhotoKit storage scan.
+enum ScanPhase: Equatable {
+    case idle
+    case scanning
+    case completed
+    case failed(String)
+
+    var isScanning: Bool {
+        if case .scanning = self { return true }
+        return false
+    }
+}
+
+/// Main MVVM view model coordinating PhotoKit authorization, background scanning,
+/// multi-dimensional filtering, grouping, selection, and thumbnail caching.
+@MainActor
+final class GalleryViewModel: ObservableObject {
+    @Published private(set) var authorizationState: PhotoAuthorizationState
+    @Published private(set) var scanPhase: ScanPhase = .idle
+    @Published private(set) var scanProgress: Double = 0.0
+    @Published private(set) var scannedItemCount: Int = 0
+    @Published private(set) var totalAssetCount: Int = 0
+    @Published private(set) var totalScannedBytes: Int64 = 0
+    @Published private(set) var localScannedBytes: Int64 = 0
+
+    @Published private(set) var items: [MediaItem] = []
+    @Published private(set) var filteredItems: [MediaItem] = []
+    @Published private(set) var sections: [MediaSection] = []
+    @Published private(set) var storageSegments: [StorageSegment] = []
+    @Published private(set) var filteredTotalBytes: Int64 = 0
+    @Published private(set) var iCloudOnlyCount: Int = 0
+
+    @Published var displayMode: GalleryDisplayMode = .grid {
+        didSet {
+            guard displayMode != oldValue else { return }
+            thumbnailLoader.stopAllCaching()
+        }
+    }
+    @Published var isSelectionMode: Bool = false
+    @Published var selectedItemIDs: Set<String> = []
+    @Published var isDeletingSelection: Bool = false
+    @Published var deletionErrorMessage: String?
+    @Published private(set) var freedToastMessage: String?
+
+    @Published var criteria = FilterCriteria() {
+        didSet {
+            guard criteria != oldValue else { return }
+            recomputeFilteredState()
+        }
+    }
+
+    var formattedTotalSize: String {
+        MediaSizeFormatter.string(fromByteCount: totalScannedBytes)
+    }
+
+    var formattedFilteredSize: String {
+        MediaSizeFormatter.string(fromByteCount: filteredTotalBytes)
+    }
+
+    var formattedLocalSize: String {
+        MediaSizeFormatter.string(fromByteCount: localScannedBytes)
+    }
+
+    var selectedCount: Int {
+        selectedItemIDs.count
+    }
+
+    /// Computes combined bytes across all selected items regardless of active filters.
+    var selectedTotalBytes: Int64 {
+        guard !selectedItemIDs.isEmpty else { return 0 }
+        return items.reduce(into: Int64(0)) { total, item in
+            if selectedItemIDs.contains(item.id) {
+                total += item.fileSize
+            }
+        }
+    }
+
+    var formattedSelectedSize: String {
+        MediaSizeFormatter.string(fromByteCount: selectedTotalBytes)
+    }
+
+    /// All currently selected items across filters, sorted largest first for review.
+    var selectedItemsSortedBySize: [MediaItem] {
+        guard !selectedItemIDs.isEmpty else { return [] }
+        return items
+            .filter { selectedItemIDs.contains($0.id) }
+            .sorted { lhs, rhs in
+                if lhs.fileSize != rhs.fileSize {
+                    return lhs.fileSize > rhs.fileSize
+                }
+                return (lhs.creationDate ?? .distantPast) > (rhs.creationDate ?? .distantPast)
+            }
+    }
+
+    var defaultDateRangeBounds: DateRangeFilter {
+        let dates = items.compactMap(\.creationDate)
+        let minDate = dates.min() ?? Calendar.current.date(byAdding: .month, value: -1, to: Date()) ?? Date()
+        let maxDate = dates.max() ?? Date()
+        return DateRangeFilter(startDate: minDate, endDate: maxDate)
+    }
+
+    private let photoService: PhotoLibraryServicing
+    private let thumbnailLoader: ThumbnailLoading
+    private let taskStore = TaskStore()
+    private var hasAppeared = false
+    private var suppressNextObserverRescan = false
+
+    init(
+        photoService: PhotoLibraryServicing,
+        thumbnailLoader: ThumbnailLoading
+    ) {
+        self.photoService = photoService
+        self.thumbnailLoader = thumbnailLoader
+        self.authorizationState = photoService.currentAuthorizationState()
+    }
+
+    convenience init() {
+        self.init(
+            photoService: PhotoLibraryService(),
+            thumbnailLoader: PhotoThumbnailCache()
+        )
+    }
+
+    deinit {
+        taskStore.cancelAll()
+    }
+
+    // MARK: - Lifecycle & Authorization
+
+    func onAppear() {
+        guard !hasAppeared else { return }
+        hasAppeared = true
+        startObservingLibraryChanges()
+        refreshAuthorization(autoScanIfAuthorized: true)
+    }
+
+    func refreshAuthorization(autoScanIfAuthorized: Bool = true) {
+        let updatedState = photoService.currentAuthorizationState()
+        let previousState = authorizationState
+        authorizationState = updatedState
+
+        if !updatedState.canAccessLibrary {
+            resetScanState()
+            return
+        }
+
+        let newlyAuthorized = !previousState.canAccessLibrary && updatedState.canAccessLibrary
+        if autoScanIfAuthorized && (newlyAuthorized || scanPhase == .idle) {
+            startScan()
+        }
+    }
+
+    func requestAuthorization() {
+        Task {
+            let newState = await photoService.requestAuthorization()
+            authorizationState = newState
+            if newState.canAccessLibrary {
+                startScan()
+            }
+        }
+    }
+
+    func startScan() {
+        let currentState = photoService.currentAuthorizationState()
+        authorizationState = currentState
+
+        guard currentState.canAccessLibrary else {
+            resetScanState()
+            return
+        }
+
+        taskStore.cancelScan()
+        thumbnailLoader.stopAllCaching()
+
+        scanPhase = .scanning
+        scanProgress = 0.0
+        scannedItemCount = 0
+        totalAssetCount = 0
+        totalScannedBytes = 0
+        localScannedBytes = 0
+
+        let task = Task { [weak self] in
+            guard let self = self else { return }
+            do {
+                for try await snapshot in self.photoService.scanLibrary() {
+                    if Task.isCancelled { return }
+                    self.applySnapshot(snapshot)
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                if !Task.isCancelled {
+                    self.scanPhase = .failed(error.localizedDescription)
+                }
+            }
+        }
+        taskStore.setScanTask(task)
+    }
+
+    func cancelScan() {
+        taskStore.cancelScan()
+        if scanPhase.isScanning {
+            scanPhase = items.isEmpty ? .idle : .completed
+        }
+    }
+
+    func openAppSettings() {
+        guard let settingsURL = URL(string: UIApplication.openSettingsURLString),
+              UIApplication.shared.canOpenURL(settingsURL) else {
+            return
+        }
+        UIApplication.shared.open(settingsURL)
+    }
+
+    func presentLimitedLibraryPicker() {
+        photoService.presentLimitedLibraryPicker()
+    }
+
+    // MARK: - Filter Mutations
+
+    func setTimeGroupingMode(_ mode: TimeGroupingMode) {
+        criteria.timeGroupingMode = mode
+    }
+
+    func applyDateRange(_ range: DateRangeFilter?) {
+        criteria.dateRange = range
+    }
+
+    func setSizeFilter(_ filter: SizeFilter) {
+        criteria.sizeFilter = filter
+    }
+
+    func setMediaTypeFilter(_ type: MediaTypeFilter) {
+        criteria.mediaType = type
+    }
+
+    func toggleStorageLocation() {
+        criteria.storageLocation = (criteria.storageLocation == .includeICloud) ? .localOnly : .includeICloud
+    }
+
+    func setSortOrder(_ order: MediaSortOrder) {
+        criteria.sortOrder = order
+    }
+
+    func resetFilters() {
+        let preservedGrouping = criteria.timeGroupingMode
+        let preservedSort = criteria.sortOrder
+        criteria = FilterCriteria(
+            timeGroupingMode: preservedGrouping,
+            dateRange: nil,
+            sizeFilter: .all,
+            mediaType: .all,
+            storageLocation: .includeICloud,
+            sortOrder: preservedSort
+        )
+    }
+
+    // MARK: - Selection & Deletion
+
+    func toggleSelectionMode() {
+        isSelectionMode.toggle()
+        if !isSelectionMode {
+            selectedItemIDs.removeAll()
+        }
+    }
+
+    func toggleSelection(for item: MediaItem) {
+        if selectedItemIDs.contains(item.id) {
+            selectedItemIDs.remove(item.id)
+        } else {
+            selectedItemIDs.insert(item.id)
+        }
+    }
+
+    func isSelected(_ item: MediaItem) -> Bool {
+        selectedItemIDs.contains(item.id)
+    }
+
+    func isAllSelected(in section: MediaSection) -> Bool {
+        guard !section.items.isEmpty else { return false }
+        return section.items.allSatisfy { selectedItemIDs.contains($0.id) }
+    }
+
+    func toggleSelectAll(in section: MediaSection) {
+        guard !section.items.isEmpty else { return }
+
+        let sectionIDs = section.itemIDs
+        if isAllSelected(in: section) {
+            selectedItemIDs.subtract(sectionIDs)
+        } else {
+            selectedItemIDs.formUnion(sectionIDs)
+        }
+    }
+
+    func clearSelection() {
+        selectedItemIDs.removeAll()
+        isSelectionMode = false
+    }
+
+    /// Deletes all selected items across filters via PhotoKit and updates local state immediately.
+    @discardableResult
+    func deleteSelectedItems() async -> Bool {
+        let targets = items.filter { selectedItemIDs.contains($0.id) }
+        let assets = targets.compactMap(\.asset)
+        guard !targets.isEmpty else { return false }
+
+        let freedBytes = targets.reduce(into: Int64(0)) { $0 += $1.fileSize }
+
+        isDeletingSelection = true
+        deletionErrorMessage = nil
+        defer { isDeletingSelection = false }
+
+        do {
+            if !assets.isEmpty {
+                suppressNextObserverRescan = true
+                try await photoService.deleteAssets(assets)
+            }
+
+            let deletedIDs = Set(targets.map(\.id))
+            items.removeAll { deletedIDs.contains($0.id) }
+            selectedItemIDs.subtract(deletedIDs)
+            if selectedItemIDs.isEmpty {
+                isSelectionMode = false
+            }
+
+            recomputeLibraryTotals()
+            recomputeFilteredState()
+            showFreedToast(bytes: freedBytes)
+            return true
+        } catch {
+            suppressNextObserverRescan = false
+            deletionErrorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func dismissFreedToast() {
+        taskStore.cancelToast()
+        freedToastMessage = nil
+    }
+
+    // MARK: - Thumbnail Helpers
+
+    @discardableResult
+    func loadThumbnail(
+        for item: MediaItem,
+        targetSize: CGSize,
+        completion: @escaping (_ image: UIImage?, _ isDegraded: Bool) -> Void
+    ) -> PHImageRequestID {
+        guard let asset = item.asset else {
+            completion(nil, false)
+            return PHInvalidImageRequestID
+        }
+        return thumbnailLoader.requestThumbnail(
+            for: asset,
+            targetSize: targetSize,
+            completion: completion
+        )
+    }
+
+    func cancelThumbnailRequest(_ requestID: PHImageRequestID) {
+        thumbnailLoader.cancelRequest(requestID)
+    }
+
+    func updateThumbnailPreheatWindow(for items: [MediaItem], targetSize: CGSize) {
+        let assets = items.compactMap(\.asset)
+        thumbnailLoader.updatePreheatWindow(assets: assets, targetSize: targetSize)
+    }
+
+    func preheatThumbnails(for items: [MediaItem], targetSize: CGSize) {
+        let assets = items.compactMap(\.asset)
+        thumbnailLoader.startCaching(assets: assets, targetSize: targetSize)
+    }
+
+    func stopPreheatingThumbnails(for items: [MediaItem], targetSize: CGSize) {
+        let assets = items.compactMap(\.asset)
+        thumbnailLoader.stopCaching(assets: assets, targetSize: targetSize)
+    }
+
+    // MARK: - Full-Screen Preview Helpers
+
+    @discardableResult
+    func loadFullResolutionImage(
+        for item: MediaItem,
+        progressHandler: ((Double) -> Void)?,
+        completion: @escaping (_ image: UIImage?, _ isDegraded: Bool) -> Void
+    ) -> PHImageRequestID {
+        guard let asset = item.asset else {
+            completion(nil, false)
+            return PHInvalidImageRequestID
+        }
+        return thumbnailLoader.requestFullResolutionImage(
+            for: asset,
+            progressHandler: progressHandler,
+            completion: completion
+        )
+    }
+
+    @discardableResult
+    func loadPlayerItem(
+        for item: MediaItem,
+        progressHandler: ((Double) -> Void)?,
+        completion: @escaping (_ playerItem: AVPlayerItem?) -> Void
+    ) -> PHImageRequestID {
+        guard let asset = item.asset else {
+            completion(nil)
+            return PHInvalidImageRequestID
+        }
+        return thumbnailLoader.requestPlayerItem(
+            for: asset,
+            progressHandler: progressHandler,
+            completion: completion
+        )
+    }
+
+    func inspectMetadata(for item: MediaItem) async -> MediaInspectionMetadata {
+        guard let asset = item.asset else {
+            return MediaInspectionMetadata(fileName: item.id, frameRate: nil)
+        }
+        return await thumbnailLoader.inspectMetadata(for: asset)
+    }
+
+    // MARK: - Private Helpers
+
+    private func startObservingLibraryChanges() {
+        let task = Task { [weak self] in
+            guard let self = self else { return }
+            for await _ in self.photoService.observeLibraryChanges() {
+                if Task.isCancelled { return }
+                if self.suppressNextObserverRescan {
+                    self.suppressNextObserverRescan = false
+                    continue
+                }
+                if self.authorizationState.canAccessLibrary {
+                    self.startScan()
+                }
+            }
+        }
+        taskStore.setObserverTask(task)
+    }
+
+    private func applySnapshot(_ snapshot: LibraryScanSnapshot) {
+        items = snapshot.items
+        scannedItemCount = snapshot.scannedCount
+        totalAssetCount = snapshot.totalCount
+        totalScannedBytes = snapshot.totalBytes
+        localScannedBytes = snapshot.localBytes
+        scanProgress = snapshot.progress
+        iCloudOnlyCount = snapshot.items.reduce(into: 0) { count, item in
+            if !item.isLocallyAvailable { count += 1 }
+        }
+
+        recomputeFilteredState()
+
+        if snapshot.isCompleted {
+            scanPhase = .completed
+            if !selectedItemIDs.isEmpty {
+                let allItemIDs = Set(snapshot.items.map(\.id))
+                selectedItemIDs.formIntersection(allItemIDs)
+            }
+        }
+    }
+
+    private func resetScanState() {
+        taskStore.cancelScan()
+        thumbnailLoader.stopAllCaching()
+        scanPhase = .idle
+        scanProgress = 0.0
+        scannedItemCount = 0
+        totalAssetCount = 0
+        totalScannedBytes = 0
+        localScannedBytes = 0
+        items = []
+        filteredItems = []
+        sections = []
+        storageSegments = []
+        filteredTotalBytes = 0
+        iCloudOnlyCount = 0
+        selectedItemIDs.removeAll()
+        isSelectionMode = false
+    }
+
+    private func recomputeLibraryTotals() {
+        totalAssetCount = items.count
+        scannedItemCount = items.count
+        var total: Int64 = 0
+        var local: Int64 = 0
+        var remoteCount = 0
+
+        for item in items {
+            total += item.fileSize
+            if item.isLocallyAvailable {
+                local += item.fileSize
+            } else {
+                remoteCount += 1
+            }
+        }
+        totalScannedBytes = total
+        localScannedBytes = local
+        iCloudOnlyCount = remoteCount
+    }
+
+    private func recomputeFilteredState() {
+        let nextFiltered = criteria.apply(to: items)
+        filteredItems = nextFiltered
+        filteredTotalBytes = nextFiltered.reduce(into: Int64(0)) { $0 += $1.fileSize }
+        storageSegments = FilterCriteria.storageSegments(from: nextFiltered)
+        sections = criteria.buildSections(from: nextFiltered)
+    }
+
+    private func showFreedToast(bytes: Int64) {
+        let formatted = MediaSizeFormatter.string(fromByteCount: bytes)
+        freedToastMessage = "Freed \(formatted) of storage"
+
+        let toastTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_200_000_000)
+            guard !Task.isCancelled else { return }
+            self?.freedToastMessage = nil
+        }
+        taskStore.setToastTask(toastTask)
+    }
+}
+
+private final class TaskStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var scanTask: Task<Void, Never>?
+    private var observerTask: Task<Void, Never>?
+    private var toastTask: Task<Void, Never>?
+
+    func setScanTask(_ task: Task<Void, Never>) {
+        lock.lock()
+        let oldTask = scanTask
+        scanTask = task
+        lock.unlock()
+        oldTask?.cancel()
+    }
+
+    func setObserverTask(_ task: Task<Void, Never>) {
+        lock.lock()
+        let oldTask = observerTask
+        observerTask = task
+        lock.unlock()
+        oldTask?.cancel()
+    }
+
+    func setToastTask(_ task: Task<Void, Never>) {
+        lock.lock()
+        let oldTask = toastTask
+        toastTask = task
+        lock.unlock()
+        oldTask?.cancel()
+    }
+
+    func cancelScan() {
+        lock.lock()
+        let task = scanTask
+        scanTask = nil
+        lock.unlock()
+        task?.cancel()
+    }
+
+    func cancelToast() {
+        lock.lock()
+        let task = toastTask
+        toastTask = nil
+        lock.unlock()
+        task?.cancel()
+    }
+
+    func cancelAll() {
+        lock.lock()
+        let sTask = scanTask
+        let oTask = observerTask
+        let tTask = toastTask
+        scanTask = nil
+        observerTask = nil
+        toastTask = nil
+        lock.unlock()
+        sTask?.cancel()
+        oTask?.cancel()
+        tTask?.cancel()
+    }
+}
