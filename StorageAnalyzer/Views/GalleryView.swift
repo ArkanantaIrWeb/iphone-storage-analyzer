@@ -203,7 +203,7 @@ struct GalleryView: View {
             }
         }
         .refreshable {
-            viewModel.startScan()
+            viewModel.startScan(forceRestart: true)
         }
     }
 
@@ -360,6 +360,7 @@ struct GalleryView: View {
 
     private var displayModeToggleButton: some View {
         Button {
+            UISelectionFeedbackGenerator().selectionChanged()
             viewModel.displayMode = (viewModel.displayMode == .grid) ? .list : .grid
         } label: {
             Image(systemName: viewModel.displayMode == .grid ? "list.bullet" : "square.grid.3x3")
@@ -375,7 +376,7 @@ struct GalleryView: View {
             if viewModel.scanPhase.isScanning {
                 viewModel.cancelScan()
             } else {
-                viewModel.startScan()
+                viewModel.startScan(forceRestart: true)
             }
         } label: {
             Image(systemName: viewModel.scanPhase.isScanning ? "xmark.circle" : "arrow.clockwise")

@@ -109,6 +109,8 @@ final class GalleryViewModel: ObservableObject {
     private let taskStore = TaskStore()
     private var hasAppeared = false
     private var suppressNextObserverRescan = false
+    private var hasPendingExternalChange = false
+    private var filterGeneration: UInt64 = 0
 
     init(
         photoService: PhotoLibraryServicing,
@@ -160,12 +162,12 @@ final class GalleryViewModel: ObservableObject {
             let newState = await photoService.requestAuthorization()
             authorizationState = newState
             if newState.canAccessLibrary {
-                startScan()
+                startScan(forceRestart: false)
             }
         }
     }
 
-    func startScan() {
+    func startScan(forceRestart: Bool = false) {
         let currentState = photoService.currentAuthorizationState()
         authorizationState = currentState
 
@@ -174,6 +176,12 @@ final class GalleryViewModel: ObservableObject {
             return
         }
 
+        if !forceRestart && scanPhase.isScanning {
+            return
+        }
+
+        hasPendingExternalChange = false
+        taskStore.cancelDebouncedRescan()
         taskStore.cancelScan()
         thumbnailLoader.stopAllCaching()
 
@@ -224,30 +232,39 @@ final class GalleryViewModel: ObservableObject {
     // MARK: - Filter Mutations
 
     func setTimeGroupingMode(_ mode: TimeGroupingMode) {
+        guard criteria.timeGroupingMode != mode else { return }
+        Haptics.selectionChanged()
         criteria.timeGroupingMode = mode
     }
 
     func applyDateRange(_ range: DateRangeFilter?) {
+        Haptics.selectionChanged()
         criteria.dateRange = range
     }
 
     func setSizeFilter(_ filter: SizeFilter) {
+        Haptics.selectionChanged()
         criteria.sizeFilter = filter
     }
 
     func setMediaTypeFilter(_ type: MediaTypeFilter) {
+        guard criteria.mediaType != type else { return }
+        Haptics.selectionChanged()
         criteria.mediaType = type
     }
 
     func toggleStorageLocation() {
+        Haptics.selectionChanged()
         criteria.storageLocation = (criteria.storageLocation == .includeICloud) ? .localOnly : .includeICloud
     }
 
     func setSortOrder(_ order: MediaSortOrder) {
+        Haptics.selectionChanged()
         criteria.sortOrder = order
     }
 
     func resetFilters() {
+        Haptics.selectionChanged()
         let preservedGrouping = criteria.timeGroupingMode
         let preservedSort = criteria.sortOrder
         criteria = FilterCriteria(
@@ -263,6 +280,7 @@ final class GalleryViewModel: ObservableObject {
     // MARK: - Selection & Deletion
 
     func toggleSelectionMode() {
+        Haptics.selectionChanged()
         isSelectionMode.toggle()
         if !isSelectionMode {
             selectedItemIDs.removeAll()
@@ -270,6 +288,7 @@ final class GalleryViewModel: ObservableObject {
     }
 
     func toggleSelection(for item: MediaItem) {
+        Haptics.selectionChanged()
         if selectedItemIDs.contains(item.id) {
             selectedItemIDs.remove(item.id)
         } else {
@@ -288,6 +307,7 @@ final class GalleryViewModel: ObservableObject {
 
     func toggleSelectAll(in section: MediaSection) {
         guard !section.items.isEmpty else { return }
+        Haptics.selectionChanged()
 
         let sectionIDs = section.itemIDs
         if isAllSelected(in: section) {
@@ -298,6 +318,7 @@ final class GalleryViewModel: ObservableObject {
     }
 
     func clearSelection() {
+        Haptics.selectionChanged()
         selectedItemIDs.removeAll()
         isSelectionMode = false
     }
@@ -331,6 +352,7 @@ final class GalleryViewModel: ObservableObject {
             recomputeLibraryTotals()
             recomputeFilteredState()
             showFreedToast(bytes: freedBytes)
+            Haptics.notifySuccess()
             return true
         } catch {
             suppressNextObserverRescan = false
@@ -436,26 +458,44 @@ final class GalleryViewModel: ObservableObject {
                     self.suppressNextObserverRescan = false
                     continue
                 }
-                if self.authorizationState.canAccessLibrary {
-                    self.startScan()
+                guard self.authorizationState.canAccessLibrary else { continue }
+
+                // Never interrupt a scan in progress; queue one debounced refresh after it finishes.
+                if self.scanPhase.isScanning {
+                    self.hasPendingExternalChange = true
+                } else {
+                    self.scheduleDebouncedExternalRescan()
                 }
             }
         }
         taskStore.setObserverTask(task)
     }
 
+    private func scheduleDebouncedExternalRescan() {
+        let rescanTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled, let self = self else { return }
+            if !self.scanPhase.isScanning && self.authorizationState.canAccessLibrary {
+                self.startScan(forceRestart: false)
+            }
+        }
+        taskStore.setDebouncedRescanTask(rescanTask)
+    }
+
     private func applySnapshot(_ snapshot: LibraryScanSnapshot) {
-        items = snapshot.items
         scannedItemCount = snapshot.scannedCount
         totalAssetCount = snapshot.totalCount
         totalScannedBytes = snapshot.totalBytes
         localScannedBytes = snapshot.localBytes
         scanProgress = snapshot.progress
-        iCloudOnlyCount = snapshot.items.reduce(into: 0) { count, item in
-            if !item.isLocallyAvailable { count += 1 }
-        }
 
-        recomputeFilteredState()
+        if snapshot.includesItemList || snapshot.isCompleted {
+            items = snapshot.items
+            iCloudOnlyCount = snapshot.items.reduce(into: 0) { count, item in
+                if !item.isLocallyAvailable { count += 1 }
+            }
+            recomputeFilteredState()
+        }
 
         if snapshot.isCompleted {
             scanPhase = .completed
@@ -463,10 +503,17 @@ final class GalleryViewModel: ObservableObject {
                 let allItemIDs = Set(snapshot.items.map(\.id))
                 selectedItemIDs.formIntersection(allItemIDs)
             }
+            Haptics.notifySuccess()
+            if hasPendingExternalChange {
+                hasPendingExternalChange = false
+                scheduleDebouncedExternalRescan()
+            }
         }
     }
 
     private func resetScanState() {
+        hasPendingExternalChange = false
+        taskStore.cancelDebouncedRescan()
         taskStore.cancelScan()
         thumbnailLoader.stopAllCaching()
         scanPhase = .idle
@@ -506,11 +553,34 @@ final class GalleryViewModel: ObservableObject {
     }
 
     private func recomputeFilteredState() {
-        let nextFiltered = criteria.apply(to: items)
-        filteredItems = nextFiltered
-        filteredTotalBytes = nextFiltered.reduce(into: Int64(0)) { $0 += $1.fileSize }
-        storageSegments = FilterCriteria.storageSegments(from: nextFiltered)
-        sections = criteria.buildSections(from: nextFiltered)
+        filterGeneration &+= 1
+        let generation = filterGeneration
+        let snapshotItems = items
+        let snapshotCriteria = criteria
+
+        if snapshotItems.count <= 1200 {
+            let nextFiltered = snapshotCriteria.apply(to: snapshotItems)
+            filteredItems = nextFiltered
+            filteredTotalBytes = nextFiltered.reduce(into: Int64(0)) { $0 += $1.fileSize }
+            storageSegments = FilterCriteria.storageSegments(from: nextFiltered)
+            sections = snapshotCriteria.buildSections(from: nextFiltered)
+            return
+        }
+
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let nextFiltered = snapshotCriteria.apply(to: snapshotItems)
+            let totalBytes = nextFiltered.reduce(into: Int64(0)) { $0 += $1.fileSize }
+            let segments = FilterCriteria.storageSegments(from: nextFiltered)
+            let nextSections = snapshotCriteria.buildSections(from: nextFiltered)
+
+            await MainActor.run {
+                guard let self = self, self.filterGeneration == generation else { return }
+                self.filteredItems = nextFiltered
+                self.filteredTotalBytes = totalBytes
+                self.storageSegments = segments
+                self.sections = nextSections
+            }
+        }
     }
 
     private func showFreedToast(bytes: Int64) {
@@ -526,11 +596,26 @@ final class GalleryViewModel: ObservableObject {
     }
 }
 
+private enum Haptics {
+    @MainActor
+    static func selectionChanged() {
+        let generator = UISelectionFeedbackGenerator()
+        generator.selectionChanged()
+    }
+
+    @MainActor
+    static func notifySuccess() {
+        let generator = UINotificationFeedbackGenerator()
+        generator.notificationOccurred(.success)
+    }
+}
+
 private final class TaskStore: @unchecked Sendable {
     private let lock = NSLock()
     private var scanTask: Task<Void, Never>?
     private var observerTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
+    private var debouncedRescanTask: Task<Void, Never>?
 
     func setScanTask(_ task: Task<Void, Never>) {
         lock.lock()
@@ -556,6 +641,14 @@ private final class TaskStore: @unchecked Sendable {
         oldTask?.cancel()
     }
 
+    func setDebouncedRescanTask(_ task: Task<Void, Never>) {
+        lock.lock()
+        let oldTask = debouncedRescanTask
+        debouncedRescanTask = task
+        lock.unlock()
+        oldTask?.cancel()
+    }
+
     func cancelScan() {
         lock.lock()
         let task = scanTask
@@ -572,17 +665,28 @@ private final class TaskStore: @unchecked Sendable {
         task?.cancel()
     }
 
+    func cancelDebouncedRescan() {
+        lock.lock()
+        let task = debouncedRescanTask
+        debouncedRescanTask = nil
+        lock.unlock()
+        task?.cancel()
+    }
+
     func cancelAll() {
         lock.lock()
         let sTask = scanTask
         let oTask = observerTask
         let tTask = toastTask
+        let rTask = debouncedRescanTask
         scanTask = nil
         observerTask = nil
         toastTask = nil
+        debouncedRescanTask = nil
         lock.unlock()
         sTask?.cancel()
         oTask?.cancel()
         tTask?.cancel()
+        rTask?.cancel()
     }
 }

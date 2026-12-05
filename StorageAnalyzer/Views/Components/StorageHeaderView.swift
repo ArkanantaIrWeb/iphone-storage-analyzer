@@ -18,7 +18,7 @@ extension MediaKind {
     }
 }
 
-/// Top iPhone-Storage-inspired summary card displaying filtered byte total and horizontal segmented bar.
+/// Collapsible iPhone-Storage-inspired summary card displaying filtered byte total and horizontal segmented bar.
 struct StorageHeaderView: View {
     let filteredCount: Int
     let totalCount: Int
@@ -32,45 +32,75 @@ struct StorageHeaderView: View {
     let totalAssetCount: Int
     let onCancelScan: () -> Void
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(hasActiveFilters ? "Filtered Storage" : "Photo Library")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.secondary)
+    @State private var isExpanded = true
 
+    var body: some View {
+        VStack(alignment: .leading, spacing: isExpanded ? 10 : 6) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text("\(filteredCount) items")
-                            .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        Text(hasActiveFilters ? "Filtered Storage" : "Photo Library")
+                            .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(.secondary)
 
-                        if hasActiveFilters && totalCount > 0 {
-                            Text("of \(totalCount)")
-                                .font(.system(size: 12, weight: .regular).monospacedDigit())
-                                .foregroundColor(Color(UIColor.tertiaryLabel))
+                        if !isExpanded {
+                            Text("· \(filteredCount) items")
+                                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
+                    if isExpanded {
+                        HStack(spacing: 6) {
+                            Text("\(filteredCount) items")
+                                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                                .foregroundColor(.secondary)
+
+                            if hasActiveFilters && totalCount > 0 {
+                                Text("of \(totalCount)")
+                                    .font(.system(size: 12, weight: .regular).monospacedDigit())
+                                    .foregroundColor(Color(UIColor.tertiaryLabel))
+                            }
                         }
                     }
                 }
 
                 Spacer()
 
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(formattedFilteredSize)
-                        .font(.system(size: 22, weight: .bold).monospacedDigit())
-                        .foregroundColor(.primary)
+                HStack(spacing: 8) {
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(formattedFilteredSize)
+                            .font(.system(size: isExpanded ? 21 : 16, weight: .bold).monospacedDigit())
+                            .foregroundColor(.primary)
 
-                    if hasActiveFilters {
-                        Text("Total \(formattedTotalSize)")
-                            .font(.system(size: 11, weight: .medium).monospacedDigit())
-                            .foregroundColor(.secondary)
+                        if isExpanded && hasActiveFilters {
+                            Text("Total \(formattedTotalSize)")
+                                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                .foregroundColor(.secondary)
+                        }
                     }
+
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            isExpanded.toggle()
+                        }
+                    } label: {
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(.secondary)
+                            .frame(width: 24, height: 24)
+                            .background(Color(UIColor.tertiarySystemFill))
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isExpanded ? "Collapse Storage Summary" : "Expand Storage Summary")
                 }
             }
 
             segmentedBar
+                .frame(height: isExpanded ? 10 : 6)
 
-            if !segments.isEmpty {
+            if isExpanded && !segments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
                         ForEach(segments) { segment in
@@ -113,14 +143,14 @@ struct StorageHeaderView: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, isExpanded ? 11 : 8)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(Color(UIColor.secondarySystemGroupedBackground))
         )
         .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
+        .padding(.top, 6)
+        .padding(.bottom, 6)
     }
 
     private var segmentedBar: some View {
@@ -146,7 +176,6 @@ struct StorageHeaderView: View {
                 }
             }
         }
-        .frame(height: 10)
     }
 
     private func segmentWidth(for segment: StorageSegment, totalUsableWidth: CGFloat) -> CGFloat {

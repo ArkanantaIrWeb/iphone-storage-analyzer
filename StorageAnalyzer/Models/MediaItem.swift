@@ -191,6 +191,25 @@ struct LibraryScanSnapshot {
     let totalBytes: Int64
     let localBytes: Int64
     let isCompleted: Bool
+    let includesItemList: Bool
+
+    init(
+        items: [MediaItem],
+        scannedCount: Int,
+        totalCount: Int,
+        totalBytes: Int64,
+        localBytes: Int64,
+        isCompleted: Bool,
+        includesItemList: Bool = true
+    ) {
+        self.items = items
+        self.scannedCount = scannedCount
+        self.totalCount = totalCount
+        self.totalBytes = totalBytes
+        self.localBytes = localBytes
+        self.isCompleted = isCompleted
+        self.includesItemList = includesItemList
+    }
 
     var progress: Double {
         guard totalCount > 0 else {

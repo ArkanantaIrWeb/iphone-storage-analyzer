@@ -36,6 +36,7 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
     private var changeContinuations: [UUID: AsyncStream<Void>.Continuation] = [:]
     private let lock = NSLock()
     private var isObserverRegistered = false
+    private var lastFetchResult: PHFetchResult<PHAsset>?
 
     init(photoLibrary: PHPhotoLibrary = .shared()) {
         self.photoLibrary = photoLibrary
@@ -130,9 +131,12 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
                 cancellationToken.cancel()
             }
 
-            scanQueue.async {
+            scanQueue.async { [weak self] in
                 Self.performScan(
                     cancellationToken: cancellationToken,
+                    onFetchResult: { fetchResult in
+                        self?.updateLastFetchResult(fetchResult)
+                    },
                     continuation: continuation
                 )
             }
@@ -143,7 +147,21 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
 
     func photoLibraryDidChange(_ changeInstance: PHChange) {
         lock.lock()
+        let currentFetchResult = lastFetchResult
         let continuations = Array(changeContinuations.values)
+        lock.unlock()
+
+        // Only notify when assets are actually added or removed; ignore iCloud metadata/thumbnail noise.
+        guard let fetchResult = currentFetchResult,
+              let details = changeInstance.changeDetails(for: fetchResult) else {
+            return
+        }
+
+        let hasStructuralChanges = !details.insertedObjects.isEmpty || !details.removedObjects.isEmpty
+        guard hasStructuralChanges else { return }
+
+        lock.lock()
+        lastFetchResult = details.fetchResultAfterChanges
         lock.unlock()
 
         for continuation in continuations {
@@ -151,10 +169,17 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
         }
     }
 
+    private func updateLastFetchResult(_ fetchResult: PHFetchResult<PHAsset>) {
+        lock.lock()
+        lastFetchResult = fetchResult
+        lock.unlock()
+    }
+
     // MARK: - Private Scanning Engine
 
     private static func performScan(
         cancellationToken: ScanCancellationToken,
+        onFetchResult: (PHFetchResult<PHAsset>) -> Void,
         continuation: AsyncThrowingStream<LibraryScanSnapshot, Error>.Continuation
     ) {
         let screenRecordingIDs = fetchScreenRecordingIdentifiers(cancellationToken: cancellationToken)
@@ -174,6 +199,7 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
         ]
 
         let fetchResult = PHAsset.fetchAssets(with: fetchOptions)
+        onFetchResult(fetchResult)
         let totalCount = fetchResult.count
 
         if totalCount == 0 {
@@ -183,7 +209,8 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
                 totalCount: 0,
                 totalBytes: 0,
                 localBytes: 0,
-                isCompleted: true
+                isCompleted: true,
+                includesItemList: true
             )
             continuation.yield(emptySnapshot)
             continuation.finish()
@@ -197,8 +224,9 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
         var localBytes: Int64 = 0
 
         let initialFlushThreshold = 40
-        let batchFlushInterval = 250
-        var lastYieldTime = CFAbsoluteTimeGetCurrent()
+        let listFlushInterval = 1500
+        let progressFlushInterval = 150
+        var lastProgressYieldTime = CFAbsoluteTimeGetCurrent()
 
         for index in 0..<totalCount {
             if cancellationToken.isCancelled {
@@ -238,19 +266,19 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
 
             let scannedCount = index + 1
             let now = CFAbsoluteTimeGetCurrent()
-            let shouldFlushEarly = scannedCount == initialFlushThreshold
-            let shouldFlushBatch = scannedCount % batchFlushInterval == 0
-            let shouldFlushByTime = (now - lastYieldTime) >= 0.35 && scannedCount > initialFlushThreshold
+            let shouldFlushList = scannedCount == initialFlushThreshold || (scannedCount % listFlushInterval == 0)
+            let shouldFlushProgress = (scannedCount % progressFlushInterval == 0) || ((now - lastProgressYieldTime) >= 0.2 && scannedCount > initialFlushThreshold)
 
-            if scannedCount < totalCount && (shouldFlushEarly || shouldFlushBatch || shouldFlushByTime) {
-                lastYieldTime = now
+            if scannedCount < totalCount && (shouldFlushList || shouldFlushProgress) {
+                lastProgressYieldTime = now
                 let snapshot = LibraryScanSnapshot(
-                    items: scannedItems,
+                    items: shouldFlushList ? scannedItems : [],
                     scannedCount: scannedCount,
                     totalCount: totalCount,
                     totalBytes: totalBytes,
                     localBytes: localBytes,
-                    isCompleted: false
+                    isCompleted: false,
+                    includesItemList: shouldFlushList
                 )
                 continuation.yield(snapshot)
             }
@@ -267,7 +295,8 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
             totalCount: totalCount,
             totalBytes: totalBytes,
             localBytes: localBytes,
-            isCompleted: true
+            isCompleted: true,
+            includesItemList: true
         )
         continuation.yield(finalSnapshot)
         continuation.finish()

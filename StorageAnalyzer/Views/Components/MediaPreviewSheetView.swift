@@ -3,13 +3,12 @@ import Photos
 import SwiftUI
 
 /// Full-screen media inspection modal supporting zoomable photos, native `AVPlayer` video playback,
-/// in-preview selection toggling, and exact PhotoKit/AVFoundation metadata.
+/// adjacent item stepping, in-preview selection toggling, and exact PhotoKit/AVFoundation metadata.
 struct MediaPreviewSheetView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var viewModel: GalleryViewModel
 
-    let item: MediaItem
-
+    @State private var currentItem: MediaItem
     @State private var fullImage: UIImage?
     @State private var player: AVPlayer?
     @State private var metadata: MediaInspectionMetadata?
@@ -18,12 +17,31 @@ struct MediaPreviewSheetView: View {
     @State private var isLoadingMedia = true
     @State private var isShowingMetadata = true
 
+    init(viewModel: GalleryViewModel, item: MediaItem) {
+        self.viewModel = viewModel
+        _currentItem = State(initialValue: item)
+    }
+
     private var isVideoKind: Bool {
-        item.kind == .video || item.kind == .screenRecording
+        currentItem.kind == .video || currentItem.kind == .screenRecording
     }
 
     private var isSelected: Bool {
-        viewModel.isSelected(item)
+        viewModel.isSelected(currentItem)
+    }
+
+    private var currentIndex: Int? {
+        viewModel.filteredItems.firstIndex(where: { $0.id == currentItem.id })
+    }
+
+    private var canGoPrevious: Bool {
+        guard let index = currentIndex else { return false }
+        return index > 0
+    }
+
+    private var canGoNext: Bool {
+        guard let index = currentIndex else { return false }
+        return index + 1 < viewModel.filteredItems.count
     }
 
     private static let detailDateFormatter: DateFormatter = {
@@ -48,7 +66,11 @@ struct MediaPreviewSheetView: View {
         }
         .preferredColorScheme(.dark)
         .onAppear {
-            loadMediaAndMetadata()
+            loadMediaAndMetadata(for: currentItem)
+        }
+        .onChange(of: currentItem.id) { _ in
+            cleanupResources()
+            loadMediaAndMetadata(for: currentItem)
         }
         .onDisappear {
             cleanupResources()
@@ -98,7 +120,7 @@ struct MediaPreviewSheetView: View {
     // MARK: - Top Controls
 
     private var topBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Button {
                 dismiss()
             } label: {
@@ -114,10 +136,16 @@ struct MediaPreviewSheetView: View {
             Spacer()
 
             HStack(spacing: 6) {
-                Image(systemName: item.kind.systemImageName)
+                Image(systemName: currentItem.kind.systemImageName)
                     .font(.system(size: 12, weight: .semibold))
-                Text(item.kind.displayName)
+                Text(currentItem.kind.displayName)
                     .font(.system(size: 13, weight: .semibold))
+
+                if let index = currentIndex {
+                    Text("· \(index + 1)/\(viewModel.filteredItems.count)")
+                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        .foregroundColor(.white.opacity(0.75))
+                }
             }
             .foregroundColor(.white)
             .padding(.horizontal, 12)
@@ -154,30 +182,58 @@ struct MediaPreviewSheetView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            Button {
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
-                    viewModel.toggleSelection(for: item)
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 18, weight: .semibold))
-                    Text(isSelected ? "Selected" : "Select for Deletion")
+            HStack(spacing: 10) {
+                Button {
+                    stepItem(delta: -1)
+                } label: {
+                    Image(systemName: "chevron.left")
                         .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.white.opacity(canGoPrevious ? 1.0 : 0.35))
+                        .frame(width: 46, height: 46)
+                        .background(.ultraThinMaterial)
+                        .clipShape(Circle())
                 }
-                .foregroundColor(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 13)
-                .background(
-                    Capsule()
-                        .fill(isSelected ? Color(UIColor.systemBlue) : Color.white.opacity(0.18))
-                )
-                .overlay(
-                    Capsule()
-                        .stroke(isSelected ? Color.clear : Color.white.opacity(0.35), lineWidth: 1)
-                )
+                .disabled(!canGoPrevious)
+                .accessibilityLabel("Previous Item")
+
+                Button {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
+                        viewModel.toggleSelection(for: currentItem)
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 18, weight: .semibold))
+                        Text(isSelected ? "Selected" : "Select for Deletion")
+                            .font(.system(size: 15, weight: .semibold))
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 46)
+                    .background(
+                        Capsule()
+                            .fill(isSelected ? Color(UIColor.systemBlue) : Color.white.opacity(0.18))
+                    )
+                    .overlay(
+                        Capsule()
+                            .stroke(isSelected ? Color.clear : Color.white.opacity(0.35), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    stepItem(delta: 1)
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.white.opacity(canGoNext ? 1.0 : 0.35))
+                        .frame(width: 46, height: 46)
+                        .background(.ultraThinMaterial)
+                        .clipShape(Circle())
+                }
+                .disabled(!canGoNext)
+                .accessibilityLabel("Next Item")
             }
-            .buttonStyle(.plain)
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 16)
@@ -194,12 +250,12 @@ struct MediaPreviewSheetView: View {
                 Spacer()
 
                 HStack(spacing: 4) {
-                    Image(systemName: item.isLocallyAvailable ? "internaldrive" : "icloud")
+                    Image(systemName: currentItem.isLocallyAvailable ? "internaldrive" : "icloud")
                         .font(.system(size: 11, weight: .semibold))
-                    Text(item.isLocallyAvailable ? "On Device" : "iCloud")
+                    Text(currentItem.isLocallyAvailable ? "On Device" : "iCloud")
                         .font(.system(size: 11, weight: .semibold))
                 }
-                .foregroundColor(item.isLocallyAvailable ? Color(UIColor.systemGreen) : Color(UIColor.systemBlue))
+                .foregroundColor(currentItem.isLocallyAvailable ? Color(UIColor.systemGreen) : Color(UIColor.systemBlue))
             }
 
             Divider()
@@ -208,12 +264,12 @@ struct MediaPreviewSheetView: View {
             VStack(spacing: 6) {
                 metadataRow(
                     label: "Exact Size",
-                    value: "\(item.formattedFileSize) (\(item.formattedExactBytes))"
+                    value: "\(currentItem.formattedFileSize) (\(currentItem.formattedExactBytes))"
                 )
 
                 metadataRow(
                     label: "Dimensions",
-                    value: item.formattedDimensions.isEmpty ? "—" : "\(item.formattedDimensions) px"
+                    value: currentItem.formattedDimensions.isEmpty ? "—" : "\(currentItem.formattedDimensions) px"
                 )
 
                 if isVideoKind {
@@ -225,7 +281,7 @@ struct MediaPreviewSheetView: View {
 
                 metadataRow(
                     label: "Created",
-                    value: item.creationDate.map { Self.detailDateFormatter.string(from: $0) } ?? "Unknown"
+                    value: currentItem.creationDate.map { Self.detailDateFormatter.string(from: $0) } ?? "Unknown"
                 )
             }
         }
@@ -253,37 +309,52 @@ struct MediaPreviewSheetView: View {
         }
     }
 
-    // MARK: - Loading & Cleanup
+    // MARK: - Paging, Loading & Cleanup
 
-    private func loadMediaAndMetadata() {
+    private func stepItem(delta: Int) {
+        guard let index = currentIndex else { return }
+        let nextIndex = index + delta
+        guard nextIndex >= 0 && nextIndex < viewModel.filteredItems.count else { return }
+        currentItem = viewModel.filteredItems[nextIndex]
+    }
+
+    private func loadMediaAndMetadata(for targetItem: MediaItem) {
         isLoadingMedia = true
+        metadata = nil
+        downloadProgress = nil
+
+        let targetID = targetItem.id
 
         Task {
-            let inspected = await viewModel.inspectMetadata(for: item)
+            let inspected = await viewModel.inspectMetadata(for: targetItem)
+            guard currentItem.id == targetID else { return }
             metadata = inspected
         }
 
-        if isVideoKind {
+        if targetItem.kind == .video || targetItem.kind == .screenRecording {
             activeRequestID = viewModel.loadPlayerItem(
-                for: item,
+                for: targetItem,
                 progressHandler: { progress in
-                    downloadProgress = progress
+                    guard self.currentItem.id == targetID else { return }
+                    self.downloadProgress = progress
                 },
                 completion: { playerItem in
-                    isLoadingMedia = false
-                    downloadProgress = nil
-                    activeRequestID = PHInvalidImageRequestID
+                    guard self.currentItem.id == targetID else { return }
+                    self.isLoadingMedia = false
+                    self.downloadProgress = nil
+                    self.activeRequestID = PHInvalidImageRequestID
                     guard let playerItem = playerItem else { return }
 
                     let avPlayer = AVPlayer(playerItem: playerItem)
                     self.player = avPlayer
                     avPlayer.play()
 
-                    if metadata?.frameRate == nil {
+                    if self.metadata?.frameRate == nil {
                         playerItem.asset.loadTracks(withMediaType: .video) { tracks, _ in
                             let fps = tracks?.first?.nominalFrameRate
                             guard let fps = fps, fps > 0 else { return }
                             DispatchQueue.main.async {
+                                guard self.currentItem.id == targetID else { return }
                                 let currentName = self.metadata?.fileName ?? "Video"
                                 self.metadata = MediaInspectionMetadata(fileName: currentName, frameRate: fps)
                             }
@@ -293,18 +364,20 @@ struct MediaPreviewSheetView: View {
             )
         } else {
             activeRequestID = viewModel.loadFullResolutionImage(
-                for: item,
+                for: targetItem,
                 progressHandler: { progress in
-                    downloadProgress = progress
+                    guard self.currentItem.id == targetID else { return }
+                    self.downloadProgress = progress
                 },
                 completion: { image, isDegraded in
+                    guard self.currentItem.id == targetID else { return }
                     if let image = image {
-                        fullImage = image
+                        self.fullImage = image
                     }
                     if !isDegraded {
-                        isLoadingMedia = false
-                        downloadProgress = nil
-                        activeRequestID = PHInvalidImageRequestID
+                        self.isLoadingMedia = false
+                        self.downloadProgress = nil
+                        self.activeRequestID = PHInvalidImageRequestID
                     }
                 }
             )

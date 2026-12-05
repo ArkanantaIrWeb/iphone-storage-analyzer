@@ -84,7 +84,10 @@ struct MediaGridCellView: View {
             .animation(.spring(response: 0.24, dampingFraction: 0.72), value: isSelected)
             .contentShape(Rectangle())
             .onTapGesture(perform: onTap)
-            .onLongPressGesture(minimumDuration: 0.35, perform: onPreview)
+            .onLongPressGesture(minimumDuration: 0.35) {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                onPreview()
+            }
     }
 
     private var topOverlay: some View {
@@ -139,13 +142,14 @@ struct MediaGridCellView: View {
         HStack(alignment: .bottom) {
             Button(action: onPreview) {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 10, weight: .bold))
                     .foregroundColor(.white)
-                    .padding(5)
-                    .background(Color.black.opacity(0.55))
+                    .padding(6)
+                    .background(Color.black.opacity(0.58))
                     .clipShape(Circle())
             }
             .buttonStyle(.plain)
+            .contentShape(Circle())
             .accessibilityLabel("Preview \(item.kind.displayName)")
 
             Spacer(minLength: 4)
@@ -277,6 +281,9 @@ struct MediaDetailedRowView: View {
         .animation(.spring(response: 0.24, dampingFraction: 0.75), value: isSelected)
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
-        .onLongPressGesture(minimumDuration: 0.35, perform: onPreview)
+        .onLongPressGesture(minimumDuration: 0.35) {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            onPreview()
+        }
     }
 }

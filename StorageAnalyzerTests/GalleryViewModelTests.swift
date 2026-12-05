@@ -198,6 +198,46 @@ final class GalleryViewModelTests: XCTestCase {
         viewModel.displayMode = .list
         XCTAssertEqual(mockCache.stopAllCachingCallCount, 1)
     }
+
+    func testScanDoesNotRestartMidScanWhenNotForced() async {
+        let mockService = MockPhotoLibraryService(initialState: .authorized)
+        mockService.scanDelayNanoseconds = 200_000_000
+        mockService.snapshotsToEmit = [
+            LibraryScanSnapshot(
+                items: [MediaItem(id: "1", kind: .photo, fileSize: 1_000_000, isLocallyAvailable: true)],
+                scannedCount: 1,
+                totalCount: 2,
+                totalBytes: 1_000_000,
+                localBytes: 1_000_000,
+                isCompleted: false,
+                includesItemList: true
+            ),
+            LibraryScanSnapshot(
+                items: [],
+                scannedCount: 2,
+                totalCount: 2,
+                totalBytes: 2_000_000,
+                localBytes: 2_000_000,
+                isCompleted: false,
+                includesItemList: false
+            )
+        ]
+
+        let viewModel = GalleryViewModel(
+            photoService: mockService,
+            thumbnailLoader: MockThumbnailCache()
+        )
+
+        viewModel.startScan()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        // Duplicate non-forced call during active scan must be ignored
+        viewModel.startScan(forceRestart: false)
+        try? await Task.sleep(nanoseconds: 250_000_000)
+
+        XCTAssertEqual(mockService.scanCallCount, 1)
+        XCTAssertEqual(viewModel.scannedItemCount, 2)
+        XCTAssertEqual(viewModel.items.count, 1)
+    }
 }
 
 // MARK: - Test Doubles
@@ -206,6 +246,8 @@ private final class MockPhotoLibraryService: PhotoLibraryServicing {
     var currentState: PhotoAuthorizationState
     var requestedState: PhotoAuthorizationState = .authorized
     var snapshotsToEmit: [LibraryScanSnapshot] = []
+    var scanCallCount = 0
+    var scanDelayNanoseconds: UInt64 = 0
 
     init(initialState: PhotoAuthorizationState) {
         self.currentState = initialState
@@ -221,12 +263,19 @@ private final class MockPhotoLibraryService: PhotoLibraryServicing {
     }
 
     func scanLibrary() -> AsyncThrowingStream<LibraryScanSnapshot, Error> {
+        scanCallCount += 1
         let snapshots = snapshotsToEmit
+        let delay = scanDelayNanoseconds
         return AsyncThrowingStream { continuation in
-            for snapshot in snapshots {
-                continuation.yield(snapshot)
+            Task {
+                for snapshot in snapshots {
+                    if delay > 0 {
+                        try? await Task.sleep(nanoseconds: delay / UInt64(max(1, snapshots.count)))
+                    }
+                    continuation.yield(snapshot)
+                }
+                continuation.finish()
             }
-            continuation.finish()
         }
     }
 
