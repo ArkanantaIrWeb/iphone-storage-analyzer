@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Main Apple Minimalist gallery view combining the iPhone-Storage header, sticky 2-row filter bar,
-/// chronological section grouping, 3-column grid / detailed list switching, and selection delete bar.
+/// Main Apple Minimalist gallery view combining the collapsible iPhone-Storage header,
+/// sticky 2-row filter bar, chronological section grouping, 3-column grid / detailed list switching,
+/// floating selection bar, and full-screen inspection preview.
 struct GalleryView: View {
     @ObservedObject var viewModel: GalleryViewModel
 
@@ -23,16 +24,13 @@ struct GalleryView: View {
                 }
 
                 StorageHeaderView(
+                    scanProgress: viewModel.scanProgressState,
                     filteredCount: viewModel.filteredItems.count,
                     totalCount: viewModel.items.count,
                     formattedFilteredSize: viewModel.formattedFilteredSize,
                     formattedTotalSize: viewModel.formattedTotalSize,
                     hasActiveFilters: viewModel.criteria.hasActiveFilters,
                     segments: viewModel.storageSegments,
-                    scanPhase: viewModel.scanPhase,
-                    scanProgress: viewModel.scanProgress,
-                    scannedItemCount: viewModel.scannedItemCount,
-                    totalAssetCount: viewModel.totalAssetCount,
                     onCancelScan: viewModel.cancelScan
                 )
 
@@ -107,7 +105,12 @@ struct GalleryView: View {
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 14) {
                     displayModeToggleButton
-                    rescanButton
+                    ScanControlToolbarButton(
+                        scanProgress: viewModel.scanProgressState,
+                        onCancel: viewModel.cancelScan,
+                        onQuickRefresh: { viewModel.startScan(forceRestart: true, ignoreCache: false) },
+                        onFullRescan: { viewModel.startScan(forceRestart: true, ignoreCache: true) }
+                    )
                 }
             }
         }
@@ -172,12 +175,18 @@ struct GalleryView: View {
 
     private var contentScrollView: some View {
         ScrollView {
-            if case .failed(let message) = viewModel.scanPhase {
-                errorBanner(message: message)
-            }
+            ScanErrorBannerView(scanProgress: viewModel.scanProgressState)
 
             if viewModel.filteredItems.isEmpty {
-                emptyStateView
+                GalleryEmptyStateView(
+                    scanProgress: viewModel.scanProgressState,
+                    hasAnyItems: !viewModel.items.isEmpty,
+                    hasActiveFilters: viewModel.criteria.hasActiveFilters,
+                    authorizationState: viewModel.authorizationState,
+                    onResetFilters: viewModel.resetFilters,
+                    onSelectPhotos: viewModel.presentLimitedLibraryPicker,
+                    onRescan: { viewModel.startScan(forceRestart: true, ignoreCache: false) }
+                )
             } else {
                 LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                     ForEach(viewModel.sections) { section in
@@ -202,9 +211,6 @@ struct GalleryView: View {
                 .padding(.bottom, viewModel.selectedCount > 0 ? 86 : 16)
             }
         }
-        .refreshable {
-            viewModel.startScan(forceRestart: true)
-        }
     }
 
     @ViewBuilder
@@ -212,7 +218,7 @@ struct GalleryView: View {
         switch viewModel.displayMode {
         case .grid:
             LazyVGrid(columns: gridColumns, spacing: 2) {
-                ForEach(Array(section.items.enumerated()), id: \.element.id) { index, item in
+                ForEach(section.items) { item in
                     MediaGridCellView(
                         item: item,
                         isSelected: viewModel.isSelected(item),
@@ -228,7 +234,7 @@ struct GalleryView: View {
                         }
                     )
                     .onAppear {
-                        preheatItems(in: section.items, around: index, targetSize: gridTargetSize)
+                        preheatItems(in: section, around: item, targetSize: gridTargetSize)
                     }
                 }
             }
@@ -236,7 +242,7 @@ struct GalleryView: View {
 
         case .list:
             LazyVStack(spacing: 8) {
-                ForEach(Array(section.items.enumerated()), id: \.element.id) { index, item in
+                ForEach(section.items) { item in
                     MediaDetailedRowView(
                         item: item,
                         isSelected: viewModel.isSelected(item),
@@ -252,7 +258,7 @@ struct GalleryView: View {
                         }
                     )
                     .onAppear {
-                        preheatItems(in: section.items, around: index, targetSize: listThumbnailSize)
+                        preheatItems(in: section, around: item, targetSize: listThumbnailSize)
                     }
                 }
             }
@@ -260,103 +266,6 @@ struct GalleryView: View {
             .padding(.vertical, 8)
         }
     }
-
-    private var emptyStateView: some View {
-        VStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(Color(UIColor.secondarySystemGroupedBackground))
-                    .frame(width: 68, height: 68)
-
-                if viewModel.scanPhase.isScanning {
-                    ProgressView()
-                        .scaleEffect(1.2)
-                } else {
-                    Image(systemName: emptyIconName)
-                        .font(.system(size: 28, weight: .light))
-                        .foregroundColor(.secondary)
-                }
-            }
-
-            Text(emptyTitle)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundColor(.primary)
-
-            Text(emptySubtitle)
-                .font(.system(size: 14))
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
-
-            if viewModel.criteria.hasActiveFilters {
-                Button {
-                    viewModel.resetFilters()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text("Reset Filters")
-                            .font(.system(size: 14, weight: .semibold))
-                    }
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                    .background(
-                        Capsule()
-                            .fill(Color(UIColor.systemBlue))
-                    )
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 4)
-            } else if !viewModel.scanPhase.isScanning && viewModel.items.isEmpty {
-                if viewModel.authorizationState == .limited {
-                    Button {
-                        viewModel.presentLimitedLibraryPicker()
-                    } label: {
-                        Text("Select Photos")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 10)
-                            .background(Capsule().fill(Color(UIColor.systemBlue)))
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.top, 4)
-                } else {
-                    Button {
-                        viewModel.startScan()
-                    } label: {
-                        Text("Rescan Library")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(Color(UIColor.systemBlue))
-                    }
-                    .padding(.top, 4)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 64)
-    }
-
-    private func errorBanner(message: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundColor(.orange)
-            Text(message)
-                .font(.system(size: 13))
-                .foregroundColor(.secondary)
-            Spacer()
-        }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(UIColor.secondarySystemGroupedBackground))
-        )
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-    }
-
-    // MARK: - Toolbar Buttons
 
     private var displayModeToggleButton: some View {
         Button {
@@ -371,60 +280,173 @@ struct GalleryView: View {
         )
     }
 
-    private var rescanButton: some View {
-        Button {
-            if viewModel.scanPhase.isScanning {
-                viewModel.cancelScan()
-            } else {
-                viewModel.startScan(forceRestart: true)
+    private func preheatItems(in section: MediaSection, around item: MediaItem, targetSize: CGSize) {
+        guard !section.items.isEmpty, let index = section.index(of: item) else { return }
+        let start = max(0, index - 6)
+        let end = min(section.items.count, index + 1 + preheatLookahead)
+        guard start < end else { return }
+        viewModel.updateThumbnailPreheatWindow(
+            for: Array(section.items[start..<end]),
+            targetSize: targetSize
+        )
+    }
+}
+
+// MARK: - Isolated Scan-Progress Subviews
+
+private struct ScanControlToolbarButton: View {
+    @ObservedObject var scanProgress: ScanProgressState
+    let onCancel: () -> Void
+    let onQuickRefresh: () -> Void
+    let onFullRescan: () -> Void
+
+    var body: some View {
+        if scanProgress.phase.isScanning {
+            Button(action: onCancel) {
+                Image(systemName: "xmark.circle")
+                    .foregroundColor(Color(UIColor.systemBlue))
             }
-        } label: {
-            Image(systemName: viewModel.scanPhase.isScanning ? "xmark.circle" : "arrow.clockwise")
-                .foregroundColor(Color(UIColor.systemBlue))
+            .accessibilityLabel("Cancel Scan")
+        } else {
+            Menu {
+                Button(action: onQuickRefresh) {
+                    Label("Quick Refresh", systemImage: "arrow.clockwise")
+                }
+                Button(action: onFullRescan) {
+                    Label("Full Rescan (Clear Cache)", systemImage: "arrow.triangle.2.circlepath")
+                }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .foregroundColor(Color(UIColor.systemBlue))
+            }
+            .accessibilityLabel("Rescan Options")
         }
-        .accessibilityLabel(viewModel.scanPhase.isScanning ? "Cancel Scan" : "Rescan Library")
+    }
+}
+
+private struct ScanErrorBannerView: View {
+    @ObservedObject var scanProgress: ScanProgressState
+
+    var body: some View {
+        if case .failed(let message) = scanProgress.phase {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundColor(.orange)
+                Text(message)
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+                Spacer()
+            }
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(UIColor.secondarySystemGroupedBackground))
+            )
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+        }
+    }
+}
+
+private struct GalleryEmptyStateView: View {
+    @ObservedObject var scanProgress: ScanProgressState
+    let hasAnyItems: Bool
+    let hasActiveFilters: Bool
+    let authorizationState: PhotoAuthorizationState
+    let onResetFilters: () -> Void
+    let onSelectPhotos: () -> Void
+    let onRescan: () -> Void
+
+    var body: some View {
+        VStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(Color(UIColor.secondarySystemGroupedBackground))
+                    .frame(width: 68, height: 68)
+
+                if scanProgress.phase.isScanning {
+                    ProgressView()
+                        .scaleEffect(1.2)
+                } else {
+                    Image(systemName: iconName)
+                        .font(.system(size: 28, weight: .light))
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            Text(title)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundColor(.primary)
+
+            Text(subtitle)
+                .font(.system(size: 14))
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+
+            if hasActiveFilters {
+                Button(action: onResetFilters) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("Reset Filters")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .background(Capsule().fill(Color(UIColor.systemBlue)))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 4)
+            } else if !scanProgress.phase.isScanning && !hasAnyItems {
+                if authorizationState == .limited {
+                    Button(action: onSelectPhotos) {
+                        Text("Select Photos")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 10)
+                            .background(Capsule().fill(Color(UIColor.systemBlue)))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
+                } else {
+                    Button("Rescan Library", action: onRescan)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(Color(UIColor.systemBlue))
+                        .padding(.top, 4)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 64)
     }
 
-    // MARK: - Helpers
-
-    private var emptyIconName: String {
-        if viewModel.criteria.hasActiveFilters {
-            return "line.3.horizontal.decrease.circle"
-        }
-        return "photo.on.rectangle.angled"
+    private var iconName: String {
+        hasActiveFilters ? "line.3.horizontal.decrease.circle" : "photo.on.rectangle.angled"
     }
 
-    private var emptyTitle: String {
-        if viewModel.scanPhase.isScanning {
+    private var title: String {
+        if scanProgress.phase.isScanning {
             return "Scanning Photo Library…"
         }
-        if viewModel.items.isEmpty {
-            return viewModel.authorizationState == .limited ? "No Photos Selected" : "No Photos or Videos"
+        if !hasAnyItems {
+            return authorizationState == .limited ? "No Photos Selected" : "No Photos or Videos"
         }
         return "No Matching Media"
     }
 
-    private var emptySubtitle: String {
-        if viewModel.scanPhase.isScanning {
+    private var subtitle: String {
+        if scanProgress.phase.isScanning {
             return "Calculating exact resource sizes on-device…"
         }
-        if viewModel.items.isEmpty {
-            return viewModel.authorizationState == .limited
+        if !hasAnyItems {
+            return authorizationState == .limited
                 ? "Grant access to more photos to inspect your library storage."
                 : "No photos or videos were found in your library."
         }
         return "No media items match your active date, size, or media type filters."
-    }
-
-    private func preheatItems(in sectionItems: [MediaItem], around index: Int, targetSize: CGSize) {
-        guard !sectionItems.isEmpty else { return }
-        let start = max(0, index - 6)
-        let end = min(sectionItems.count, index + 1 + preheatLookahead)
-        guard start < end else { return }
-        viewModel.updateThumbnailPreheatWindow(
-            for: Array(sectionItems[start..<end]),
-            targetSize: targetSize
-        )
     }
 }
 

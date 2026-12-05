@@ -18,33 +18,46 @@ extension MediaKind {
     }
 }
 
-/// Collapsible iPhone-Storage-inspired summary card displaying filtered byte total and horizontal segmented bar.
+/// Collapsible iPhone-Storage-inspired summary card observing `ScanProgressState` directly
+/// so high-frequency progress updates never force the media grid to redraw.
 struct StorageHeaderView: View {
+    @ObservedObject var scanProgress: ScanProgressState
+
     let filteredCount: Int
     let totalCount: Int
     let formattedFilteredSize: String
     let formattedTotalSize: String
     let hasActiveFilters: Bool
     let segments: [StorageSegment]
-    let scanPhase: ScanPhase
-    let scanProgress: Double
-    let scannedItemCount: Int
-    let totalAssetCount: Int
     let onCancelScan: () -> Void
 
     @State private var isExpanded = true
+
+    private var headerTitle: String {
+        if scanProgress.phase.isScanning {
+            return hasActiveFilters ? "Scanning (Filtered)…" : "Scanning Library…"
+        }
+        return hasActiveFilters ? "Filtered Storage" : "Photo Library"
+    }
+
+    private var displayedSizeText: String {
+        if scanProgress.phase.isScanning && !hasActiveFilters {
+            return scanProgress.formattedScannedSize
+        }
+        return formattedFilteredSize
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: isExpanded ? 10 : 6) {
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text(hasActiveFilters ? "Filtered Storage" : "Photo Library")
+                        Text(headerTitle)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(.secondary)
 
                         if !isExpanded {
-                            Text("· \(filteredCount) items")
+                            Text("· \(scanProgress.phase.isScanning ? scanProgress.scannedCount : filteredCount) items")
                                 .font(.system(size: 12, weight: .medium).monospacedDigit())
                                 .foregroundColor(.secondary)
                         }
@@ -52,14 +65,20 @@ struct StorageHeaderView: View {
 
                     if isExpanded {
                         HStack(spacing: 6) {
-                            Text("\(filteredCount) items")
-                                .font(.system(size: 12, weight: .medium).monospacedDigit())
-                                .foregroundColor(.secondary)
+                            if scanProgress.phase.isScanning {
+                                Text("\(scanProgress.scannedCount) of \(scanProgress.totalCount) inspected")
+                                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                                    .foregroundColor(.secondary)
+                            } else {
+                                Text("\(filteredCount) items")
+                                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                                    .foregroundColor(.secondary)
 
-                            if hasActiveFilters && totalCount > 0 {
-                                Text("of \(totalCount)")
-                                    .font(.system(size: 12, weight: .regular).monospacedDigit())
-                                    .foregroundColor(Color(UIColor.tertiaryLabel))
+                                if hasActiveFilters && totalCount > 0 {
+                                    Text("of \(totalCount)")
+                                        .font(.system(size: 12, weight: .regular).monospacedDigit())
+                                        .foregroundColor(Color(UIColor.tertiaryLabel))
+                                }
                             }
                         }
                     }
@@ -69,11 +88,11 @@ struct StorageHeaderView: View {
 
                 HStack(spacing: 8) {
                     VStack(alignment: .trailing, spacing: 1) {
-                        Text(formattedFilteredSize)
+                        Text(displayedSizeText)
                             .font(.system(size: isExpanded ? 21 : 16, weight: .bold).monospacedDigit())
                             .foregroundColor(.primary)
 
-                        if isExpanded && hasActiveFilters {
+                        if isExpanded && hasActiveFilters && !scanProgress.phase.isScanning {
                             Text("Total \(formattedTotalSize)")
                                 .font(.system(size: 11, weight: .medium).monospacedDigit())
                                 .foregroundColor(.secondary)
@@ -122,13 +141,13 @@ struct StorageHeaderView: View {
                 }
             }
 
-            if scanPhase.isScanning {
+            if scanProgress.phase.isScanning {
                 VStack(alignment: .leading, spacing: 4) {
-                    ProgressView(value: scanProgress, total: 1.0)
+                    ProgressView(value: scanProgress.progress, total: 1.0)
                         .tint(Color(UIColor.systemBlue))
 
                     HStack {
-                        Text("Scanning \(scannedItemCount) / \(totalAssetCount) (\(Int((scanProgress * 100).rounded()))%)")
+                        Text("Scanning \(scanProgress.scannedCount) / \(scanProgress.totalCount) (\(Int((scanProgress.progress * 100).rounded()))%)")
                             .font(.system(size: 11, weight: .medium).monospacedDigit())
                             .foregroundColor(.secondary)
 

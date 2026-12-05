@@ -262,7 +262,7 @@ private final class MockPhotoLibraryService: PhotoLibraryServicing {
         return requestedState
     }
 
-    func scanLibrary() -> AsyncThrowingStream<LibraryScanSnapshot, Error> {
+    func scanLibrary(ignoreCache: Bool) -> AsyncThrowingStream<LibraryScanSnapshot, Error> {
         scanCallCount += 1
         let snapshots = snapshotsToEmit
         let delay = scanDelayNanoseconds

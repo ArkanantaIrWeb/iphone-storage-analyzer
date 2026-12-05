@@ -296,6 +296,21 @@ struct MediaSection: Identifiable, Equatable {
     let title: String
     let items: [MediaItem]
     let totalBytes: Int64
+    private let indexByID: [String: Int]
+
+    init(id: String, title: String, items: [MediaItem], totalBytes: Int64) {
+        self.id = id
+        self.title = title
+        self.items = items
+        self.totalBytes = totalBytes
+
+        var map: [String: Int] = [:]
+        map.reserveCapacity(items.count)
+        for (idx, item) in items.enumerated() {
+            map[item.id] = idx
+        }
+        self.indexByID = map
+    }
 
     var formattedTotalSize: String {
         MediaSizeFormatter.string(fromByteCount: totalBytes)
@@ -303,6 +318,17 @@ struct MediaSection: Identifiable, Equatable {
 
     var itemIDs: Set<String> {
         Set(items.map(\.id))
+    }
+
+    func index(of item: MediaItem) -> Int? {
+        indexByID[item.id]
+    }
+
+    static func == (lhs: MediaSection, rhs: MediaSection) -> Bool {
+        lhs.id == rhs.id &&
+        lhs.title == rhs.title &&
+        lhs.totalBytes == rhs.totalBytes &&
+        lhs.items == rhs.items
     }
 }
 

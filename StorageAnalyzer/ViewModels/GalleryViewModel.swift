@@ -16,17 +16,45 @@ enum ScanPhase: Equatable {
     }
 }
 
+/// Isolated observable state for high-frequency scan progress ticks so `GalleryView`'s
+/// 16,000+ item `LazyVGrid` does not redraw on every 0.2s progress update.
+@MainActor
+final class ScanProgressState: ObservableObject {
+    @Published var phase: ScanPhase = .idle
+    @Published var progress: Double = 0.0
+    @Published var scannedCount: Int = 0
+    @Published var totalCount: Int = 0
+    @Published var scannedBytes: Int64 = 0
+    @Published var localBytes: Int64 = 0
+
+    var formattedScannedSize: String {
+        MediaSizeFormatter.string(fromByteCount: scannedBytes)
+    }
+
+    func reset() {
+        phase = .idle
+        progress = 0.0
+        scannedCount = 0
+        totalCount = 0
+        scannedBytes = 0
+        localBytes = 0
+    }
+}
+
 /// Main MVVM view model coordinating PhotoKit authorization, background scanning,
 /// multi-dimensional filtering, grouping, selection, and thumbnail caching.
 @MainActor
 final class GalleryViewModel: ObservableObject {
     @Published private(set) var authorizationState: PhotoAuthorizationState
-    @Published private(set) var scanPhase: ScanPhase = .idle
-    @Published private(set) var scanProgress: Double = 0.0
-    @Published private(set) var scannedItemCount: Int = 0
-    @Published private(set) var totalAssetCount: Int = 0
-    @Published private(set) var totalScannedBytes: Int64 = 0
-    @Published private(set) var localScannedBytes: Int64 = 0
+
+    let scanProgressState = ScanProgressState()
+
+    var scanPhase: ScanPhase { scanProgressState.phase }
+    var scanProgress: Double { scanProgressState.progress }
+    var scannedItemCount: Int { scanProgressState.scannedCount }
+    var totalAssetCount: Int { scanProgressState.totalCount }
+    var totalScannedBytes: Int64 { scanProgressState.scannedBytes }
+    var localScannedBytes: Int64 { scanProgressState.localBytes }
 
     @Published private(set) var items: [MediaItem] = []
     @Published private(set) var filteredItems: [MediaItem] = []
@@ -111,6 +139,7 @@ final class GalleryViewModel: ObservableObject {
     private var suppressNextObserverRescan = false
     private var hasPendingExternalChange = false
     private var filterGeneration: UInt64 = 0
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
 
     init(
         photoService: PhotoLibraryServicing,
@@ -167,7 +196,7 @@ final class GalleryViewModel: ObservableObject {
         }
     }
 
-    func startScan(forceRestart: Bool = false) {
+    func startScan(forceRestart: Bool = false, ignoreCache: Bool = false) {
         let currentState = photoService.currentAuthorizationState()
         authorizationState = currentState
 
@@ -185,25 +214,33 @@ final class GalleryViewModel: ObservableObject {
         taskStore.cancelScan()
         thumbnailLoader.stopAllCaching()
 
-        scanPhase = .scanning
-        scanProgress = 0.0
-        scannedItemCount = 0
-        totalAssetCount = 0
-        totalScannedBytes = 0
-        localScannedBytes = 0
+        scanProgressState.phase = .scanning
+        scanProgressState.progress = 0.0
+        scanProgressState.scannedCount = 0
+        scanProgressState.totalCount = 0
+        scanProgressState.scannedBytes = 0
+        scanProgressState.localBytes = 0
+
+        beginScanLifecycleGuards()
 
         let task = Task { [weak self] in
             guard let self = self else { return }
             do {
-                for try await snapshot in self.photoService.scanLibrary() {
-                    if Task.isCancelled { return }
+                for try await snapshot in self.photoService.scanLibrary(ignoreCache: ignoreCache) {
+                    if Task.isCancelled {
+                        self.endScanLifecycleGuards()
+                        return
+                    }
                     self.applySnapshot(snapshot)
                 }
+                self.endScanLifecycleGuards()
             } catch is CancellationError {
+                self.endScanLifecycleGuards()
                 return
             } catch {
+                self.endScanLifecycleGuards()
                 if !Task.isCancelled {
-                    self.scanPhase = .failed(error.localizedDescription)
+                    self.scanProgressState.phase = .failed(error.localizedDescription)
                 }
             }
         }
@@ -212,8 +249,9 @@ final class GalleryViewModel: ObservableObject {
 
     func cancelScan() {
         taskStore.cancelScan()
-        if scanPhase.isScanning {
-            scanPhase = items.isEmpty ? .idle : .completed
+        endScanLifecycleGuards()
+        if scanProgressState.phase.isScanning {
+            scanProgressState.phase = items.isEmpty ? .idle : .completed
         }
     }
 
@@ -483,11 +521,11 @@ final class GalleryViewModel: ObservableObject {
     }
 
     private func applySnapshot(_ snapshot: LibraryScanSnapshot) {
-        scannedItemCount = snapshot.scannedCount
-        totalAssetCount = snapshot.totalCount
-        totalScannedBytes = snapshot.totalBytes
-        localScannedBytes = snapshot.localBytes
-        scanProgress = snapshot.progress
+        scanProgressState.scannedCount = snapshot.scannedCount
+        scanProgressState.totalCount = snapshot.totalCount
+        scanProgressState.scannedBytes = snapshot.totalBytes
+        scanProgressState.localBytes = snapshot.localBytes
+        scanProgressState.progress = snapshot.progress
 
         if snapshot.includesItemList || snapshot.isCompleted {
             items = snapshot.items
@@ -498,7 +536,8 @@ final class GalleryViewModel: ObservableObject {
         }
 
         if snapshot.isCompleted {
-            scanPhase = .completed
+            scanProgressState.phase = .completed
+            endScanLifecycleGuards()
             if !selectedItemIDs.isEmpty {
                 let allItemIDs = Set(snapshot.items.map(\.id))
                 selectedItemIDs.formIntersection(allItemIDs)
@@ -515,13 +554,9 @@ final class GalleryViewModel: ObservableObject {
         hasPendingExternalChange = false
         taskStore.cancelDebouncedRescan()
         taskStore.cancelScan()
+        endScanLifecycleGuards()
         thumbnailLoader.stopAllCaching()
-        scanPhase = .idle
-        scanProgress = 0.0
-        scannedItemCount = 0
-        totalAssetCount = 0
-        totalScannedBytes = 0
-        localScannedBytes = 0
+        scanProgressState.reset()
         items = []
         filteredItems = []
         sections = []
@@ -533,8 +568,8 @@ final class GalleryViewModel: ObservableObject {
     }
 
     private func recomputeLibraryTotals() {
-        totalAssetCount = items.count
-        scannedItemCount = items.count
+        scanProgressState.totalCount = items.count
+        scanProgressState.scannedCount = items.count
         var total: Int64 = 0
         var local: Int64 = 0
         var remoteCount = 0
@@ -547,9 +582,29 @@ final class GalleryViewModel: ObservableObject {
                 remoteCount += 1
             }
         }
-        totalScannedBytes = total
-        localScannedBytes = local
+        scanProgressState.scannedBytes = total
+        scanProgressState.localBytes = local
         iCloudOnlyCount = remoteCount
+    }
+
+    private func beginScanLifecycleGuards() {
+        UIApplication.shared.isIdleTimerDisabled = true
+        if backgroundTaskID == .invalid {
+            backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "PhotoLibraryScan") { [weak self] in
+                Task { @MainActor in
+                    self?.endScanLifecycleGuards()
+                }
+            }
+        }
+    }
+
+    private func endScanLifecycleGuards() {
+        UIApplication.shared.isIdleTimerDisabled = false
+        if backgroundTaskID != .invalid {
+            let taskID = backgroundTaskID
+            backgroundTaskID = .invalid
+            UIApplication.shared.endBackgroundTask(taskID)
+        }
     }
 
     private func recomputeFilteredState() {
