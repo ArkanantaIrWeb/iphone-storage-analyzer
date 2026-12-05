@@ -16,6 +16,21 @@ extension MediaKind {
             return Color(UIColor.systemPink)
         }
     }
+
+    var indonesianShortName: String {
+        switch self {
+        case .photo:
+            return "Foto"
+        case .livePhoto:
+            return "Live Photo"
+        case .screenshot:
+            return "Screenshot"
+        case .video:
+            return "Video"
+        case .screenRecording:
+            return "Rekam Layar"
+        }
+    }
 }
 
 /// Collapsible iPhone-Storage-inspired summary card observing `ScanProgressState` directly
@@ -35,9 +50,9 @@ struct StorageHeaderView: View {
 
     private var headerTitle: String {
         if scanProgress.phase.isScanning {
-            return hasActiveFilters ? "Scanning (Filtered)…" : "Scanning Library…"
+            return hasActiveFilters ? "Memindai (Terfilter)…" : "Memindai Galeri…"
         }
-        return hasActiveFilters ? "Filtered Storage" : "Photo Library"
+        return hasActiveFilters ? "Hasil Filter" : "Penyimpanan Galeri"
     }
 
     private var displayedSizeText: String {
@@ -57,7 +72,7 @@ struct StorageHeaderView: View {
                             .foregroundColor(.secondary)
 
                         if !isExpanded {
-                            Text("· \(scanProgress.phase.isScanning ? scanProgress.scannedCount : filteredCount) items")
+                            Text("· \(scanProgress.phase.isScanning ? scanProgress.scannedCount : filteredCount) item")
                                 .font(.system(size: 12, weight: .medium).monospacedDigit())
                                 .foregroundColor(.secondary)
                         }
@@ -66,16 +81,16 @@ struct StorageHeaderView: View {
                     if isExpanded {
                         HStack(spacing: 6) {
                             if scanProgress.phase.isScanning {
-                                Text("\(scanProgress.scannedCount) of \(scanProgress.totalCount) inspected")
+                                Text("\(scanProgress.scannedCount) dari \(scanProgress.totalCount) item")
                                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                                     .foregroundColor(.secondary)
                             } else {
-                                Text("\(filteredCount) items")
+                                Text("\(filteredCount) item")
                                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                                     .foregroundColor(.secondary)
 
                                 if hasActiveFilters && totalCount > 0 {
-                                    Text("of \(totalCount)")
+                                    Text("dari \(totalCount)")
                                         .font(.system(size: 12, weight: .regular).monospacedDigit())
                                         .foregroundColor(Color(UIColor.tertiaryLabel))
                                 }
@@ -112,7 +127,7 @@ struct StorageHeaderView: View {
                             .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(isExpanded ? "Collapse Storage Summary" : "Expand Storage Summary")
+                    .accessibilityLabel(isExpanded ? "Lipat Ringkasan" : "Buka Ringkasan")
                 }
             }
 
@@ -128,7 +143,7 @@ struct StorageHeaderView: View {
                                     .fill(segment.kind.storageBarColor)
                                     .frame(width: 7, height: 7)
 
-                                Text(segment.kind.pluralDisplayName)
+                                Text(segment.kind.indonesianShortName)
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundColor(.secondary)
 
@@ -147,15 +162,15 @@ struct StorageHeaderView: View {
                         .tint(Color(UIColor.systemBlue))
 
                     HStack {
-                        Text("Scanning \(scanProgress.scannedCount) / \(scanProgress.totalCount) (\(Int((scanProgress.progress * 100).rounded()))%)")
+                        Text("\(scanProgress.statusMessage) \(Int((scanProgress.progress * 100).rounded()))%")
                             .font(.system(size: 11, weight: .medium).monospacedDigit())
                             .foregroundColor(.secondary)
 
                         Spacer()
 
-                        Button("Stop", action: onCancelScan)
+                        Button("Berhenti", action: onCancelScan)
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(Color(UIColor.systemBlue))
+                            .foregroundColor(Color(UIColor.systemRed))
                     }
                 }
                 .padding(.top, 2)

@@ -26,6 +26,7 @@ final class ScanProgressState: ObservableObject {
     @Published var totalCount: Int = 0
     @Published var scannedBytes: Int64 = 0
     @Published var localBytes: Int64 = 0
+    @Published var statusMessage: String = "Memeriksa galeri…"
 
     var formattedScannedSize: String {
         MediaSizeFormatter.string(fromByteCount: scannedBytes)
@@ -38,6 +39,7 @@ final class ScanProgressState: ObservableObject {
         totalCount = 0
         scannedBytes = 0
         localBytes = 0
+        statusMessage = "Memeriksa galeri…"
     }
 }
 
@@ -301,6 +303,38 @@ final class GalleryViewModel: ObservableObject {
         criteria.sortOrder = order
     }
 
+    func applySmartShortcut(_ shortcut: SmartCleanupShortcut) {
+        Haptics.selectionChanged()
+        var next = criteria
+        next.dateRange = nil
+        switch shortcut {
+        case .all:
+            next.mediaType = .all
+            next.sizeFilter = .all
+        case .bigVideos:
+            next.mediaType = .videos
+            next.sizeFilter = .over50MB
+            next.sortOrder = .largestFirst
+        case .hugeFiles:
+            next.mediaType = .all
+            next.sizeFilter = .over100MB
+            next.sortOrder = .largestFirst
+        case .screenshots:
+            next.mediaType = .screenshots
+            next.sizeFilter = .all
+        case .screenRecordings:
+            next.mediaType = .screenRecordings
+            next.sizeFilter = .all
+        case .livePhotos:
+            next.mediaType = .livePhotos
+            next.sizeFilter = .all
+        case .photos:
+            next.mediaType = .photos
+            next.sizeFilter = .all
+        }
+        criteria = next
+    }
+
     func resetFilters() {
         Haptics.selectionChanged()
         let preservedGrouping = criteria.timeGroupingMode
@@ -526,6 +560,9 @@ final class GalleryViewModel: ObservableObject {
         scanProgressState.scannedBytes = snapshot.totalBytes
         scanProgressState.localBytes = snapshot.localBytes
         scanProgressState.progress = snapshot.progress
+        if let msg = snapshot.statusMessage {
+            scanProgressState.statusMessage = msg
+        }
 
         if snapshot.includesItemList || snapshot.isCompleted {
             items = snapshot.items
@@ -640,7 +677,7 @@ final class GalleryViewModel: ObservableObject {
 
     private func showFreedToast(bytes: Int64) {
         let formatted = MediaSizeFormatter.string(fromByteCount: bytes)
-        freedToastMessage = "Freed \(formatted) of storage"
+        freedToastMessage = "Berhasil mengosongkan \(formatted)!"
 
         let toastTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 3_200_000_000)

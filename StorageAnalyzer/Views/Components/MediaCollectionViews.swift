@@ -16,7 +16,7 @@ struct MediaSectionHeaderView: View {
                     .foregroundColor(.primary)
 
                 HStack(spacing: 4) {
-                    Text("\(section.items.count) \(section.items.count == 1 ? "item" : "items")")
+                    Text("\(section.items.count) item")
                         .font(.system(size: 12, weight: .medium).monospacedDigit())
                     Text("·")
                     Text(section.formattedTotalSize)
@@ -29,7 +29,7 @@ struct MediaSectionHeaderView: View {
 
             if showSelectAll {
                 Button(action: onToggleSelectAll) {
-                    Text(isAllSelected ? "Deselect All" : "Select All")
+                    Text(isAllSelected ? "Batal Semua" : "Pilih Semua")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundColor(Color(UIColor.systemBlue))
                 }
@@ -217,7 +217,7 @@ struct MediaDetailedRowView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Label(item.kind.displayName, systemImage: item.kind.systemImageName)
+                    Label(item.kind.indonesianShortName, systemImage: item.kind.systemImageName)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(.primary)
                         .lineLimit(1)
@@ -254,9 +254,9 @@ struct MediaDetailedRowView: View {
                     Spacer()
 
                     HStack(spacing: 3) {
-                        Image(systemName: item.isLocallyAvailable ? "internaldrive" : "icloud")
+                        Image(systemName: item.isLocallyAvailable ? "iphone" : "icloud")
                             .font(.system(size: 10, weight: .semibold))
-                        Text(item.isLocallyAvailable ? "Local" : "iCloud")
+                        Text(item.isLocallyAvailable ? "Di iPhone" : "iCloud")
                             .font(.system(size: 11, weight: .medium))
                     }
                     .foregroundColor(item.isLocallyAvailable ? Color(UIColor.systemGreen) : Color(UIColor.systemBlue))

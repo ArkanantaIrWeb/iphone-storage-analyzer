@@ -33,18 +33,18 @@ struct ReviewBasketSheetView: View {
                 bottomDeleteFooter
             }
             .background(Color(UIColor.systemGroupedBackground).ignoresSafeArea())
-            .navigationTitle("Review & Delete")
+            .navigationTitle("Periksa Sebelum Hapus")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Cancel") {
+                    Button("Tutup") {
                         dismiss()
                     }
                 }
 
                 ToolbarItem(placement: .navigationBarTrailing) {
                     if viewModel.selectedCount > 0 {
-                        Button("Clear All") {
+                        Button("Batal Semua") {
                             viewModel.clearSelection()
                         }
                         .foregroundColor(Color(UIColor.systemBlue))
@@ -84,7 +84,7 @@ struct ReviewBasketSheetView: View {
 
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
-                                    Label(item.kind.displayName, systemImage: item.kind.systemImageName)
+                                    Label(item.kind.indonesianShortName, systemImage: item.kind.systemImageName)
                                         .font(.system(size: 15, weight: .semibold))
                                         .foregroundColor(isChecked ? .primary : .secondary)
                                         .lineLimit(1)
@@ -121,9 +121,9 @@ struct ReviewBasketSheetView: View {
                     .buttonStyle(.plain)
                 }
             } header: {
-                Text("Sorted by Size · Uncheck items to keep")
+                Text("Urutan Terbesar · Ketuk untuk batal hapus")
             } footer: {
-                Text("Deleted photos and videos are moved to Recently Deleted in the Photos app for 30 days.")
+                Text("Aman: item yang dihapus masih tersimpan 30 hari di album 'Baru Dihapus' (Recently Deleted) pada aplikasi Foto.")
             }
         }
         .listStyle(.insetGrouped)
@@ -135,9 +135,9 @@ struct ReviewBasketSheetView: View {
             Image(systemName: "checkmark.circle")
                 .font(.system(size: 36, weight: .light))
                 .foregroundColor(.secondary)
-            Text("No Items Selected")
+            Text("Belum Ada Item Dipilih")
                 .font(.system(size: 17, weight: .semibold))
-            Text("Select items from your library to review them for deletion.")
+            Text("Pilih foto atau video dari galeri untuk diperiksa sebelum dihapus.")
                 .font(.system(size: 14))
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
@@ -192,9 +192,8 @@ struct ReviewBasketSheetView: View {
 
     private var deleteButtonTitle: String {
         guard viewModel.selectedCount > 0 else {
-            return "Select Items to Delete"
+            return "Pilih Item untuk Dihapus"
         }
-        let noun = viewModel.selectedCount == 1 ? "Item" : "Items"
-        return "Delete \(viewModel.selectedCount) \(noun) (Free \(viewModel.formattedSelectedSize))"
+        return "Hapus \(viewModel.selectedCount) Item (Kosongkan \(viewModel.formattedSelectedSize))"
     }
 }

@@ -172,7 +172,42 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.items.map(\.id), ["p1"])
         XCTAssertEqual(viewModel.totalScannedBytes, 5_000_000)
         XCTAssertNotNil(viewModel.freedToastMessage)
-        XCTAssertTrue(viewModel.freedToastMessage?.contains("Freed") == true)
+        XCTAssertTrue(viewModel.freedToastMessage?.contains("Berhasil mengosongkan") == true)
+    }
+
+    func testSmartCleanupShortcuts() async {
+        let mockService = MockPhotoLibraryService(initialState: .authorized)
+        let bigVideo = MediaItem(id: "bv", kind: .video, fileSize: 120_000_000, isLocallyAvailable: true)
+        let smallVideo = MediaItem(id: "sv", kind: .video, fileSize: 12_000_000, isLocallyAvailable: true)
+        let screenshot = MediaItem(id: "sc", kind: .screenshot, fileSize: 2_000_000, isLocallyAvailable: true)
+
+        mockService.snapshotsToEmit = [
+            LibraryScanSnapshot(
+                items: [bigVideo, smallVideo, screenshot],
+                scannedCount: 3,
+                totalCount: 3,
+                totalBytes: 134_000_000,
+                localBytes: 134_000_000,
+                isCompleted: true
+            )
+        ]
+
+        let viewModel = GalleryViewModel(
+            photoService: mockService,
+            thumbnailLoader: MockThumbnailCache()
+        )
+
+        viewModel.startScan()
+        try? await Task.sleep(nanoseconds: 150_000_000)
+
+        viewModel.applySmartShortcut(.bigVideos)
+        XCTAssertEqual(viewModel.filteredItems.map(\.id), ["bv"])
+
+        viewModel.applySmartShortcut(.screenshots)
+        XCTAssertEqual(viewModel.filteredItems.map(\.id), ["sc"])
+
+        viewModel.applySmartShortcut(.all)
+        XCTAssertEqual(viewModel.filteredItems.count, 3)
     }
 
     func testMetadataFormattingAndDisplayModeCacheEviction() {

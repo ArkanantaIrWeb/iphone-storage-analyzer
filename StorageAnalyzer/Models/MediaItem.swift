@@ -192,6 +192,7 @@ struct LibraryScanSnapshot {
     let localBytes: Int64
     let isCompleted: Bool
     let includesItemList: Bool
+    let statusMessage: String?
 
     init(
         items: [MediaItem],
@@ -200,7 +201,8 @@ struct LibraryScanSnapshot {
         totalBytes: Int64,
         localBytes: Int64,
         isCompleted: Bool,
-        includesItemList: Bool = true
+        includesItemList: Bool = true,
+        statusMessage: String? = nil
     ) {
         self.items = items
         self.scannedCount = scannedCount
@@ -209,6 +211,7 @@ struct LibraryScanSnapshot {
         self.localBytes = localBytes
         self.isCompleted = isCompleted
         self.includesItemList = includesItemList
+        self.statusMessage = statusMessage
     }
 
     var progress: Double {

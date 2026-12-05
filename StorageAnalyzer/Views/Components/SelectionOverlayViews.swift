@@ -9,7 +9,7 @@ struct FloatingSelectionBarView: View {
     var body: some View {
         HStack(spacing: 12) {
             HStack(spacing: 5) {
-                Text("\(selectedCount) Selected")
+                Text("\(selectedCount) Dipilih")
                     .font(.system(size: 14, weight: .semibold).monospacedDigit())
                     .foregroundColor(.primary)
 
@@ -30,7 +30,7 @@ struct FloatingSelectionBarView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "trash.fill")
                         .font(.system(size: 12, weight: .semibold))
-                    Text("Review & Delete")
+                    Text("Cek & Hapus")
                         .font(.system(size: 14, weight: .semibold))
                 }
                 .foregroundColor(.white)

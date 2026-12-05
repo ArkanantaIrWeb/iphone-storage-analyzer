@@ -25,7 +25,7 @@ struct DateRangeSheetView: View {
             Form {
                 Section {
                     DatePicker(
-                        "From",
+                        "Dari",
                         selection: $startDate,
                         in: ...endDate,
                         displayedComponents: [.date]
@@ -33,16 +33,16 @@ struct DateRangeSheetView: View {
                     .datePickerStyle(.compact)
 
                     DatePicker(
-                        "To",
+                        "Sampai",
                         selection: $endDate,
                         in: startDate...,
                         displayedComponents: [.date]
                     )
                     .datePickerStyle(.compact)
                 } header: {
-                    Text("Creation Date Range")
+                    Text("Rentang Tanggal Dibuat")
                 } footer: {
-                    Text("Includes all items created from the start of the first day through the end of the last day.")
+                    Text("Menampilkan semua foto dan video dari awal tanggal pertama hingga akhir tanggal terakhir.")
                 }
 
                 if hasExistingRange {
@@ -53,7 +53,7 @@ struct DateRangeSheetView: View {
                         } label: {
                             HStack {
                                 Spacer()
-                                Text("Clear Date Range")
+                                Text("Hapus Filter Tanggal")
                                     .foregroundColor(Color(UIColor.systemRed))
                                 Spacer()
                             }
@@ -61,17 +61,17 @@ struct DateRangeSheetView: View {
                     }
                 }
             }
-            .navigationTitle("Date Range")
+            .navigationTitle("Pilih Tanggal")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Cancel") {
+                    Button("Batal") {
                         dismiss()
                     }
                 }
 
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Apply") {
+                    Button("Terapkan") {
                         onApply(DateRangeFilter(startDate: startDate, endDate: endDate))
                         dismiss()
                     }
@@ -113,7 +113,7 @@ struct CustomSizeRangeSheetView: View {
             Form {
                 Section {
                     HStack {
-                        Text("Minimum")
+                        Text("Minimal")
                             .foregroundColor(.primary)
                         Spacer()
                         TextField("0", text: $minText)
@@ -125,10 +125,10 @@ struct CustomSizeRangeSheetView: View {
                     }
 
                     HStack {
-                        Text("Maximum")
+                        Text("Maksimal")
                             .foregroundColor(.primary)
                         Spacer()
-                        TextField("No limit", text: $maxText)
+                        TextField("Tanpa batas", text: $maxText)
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
                             .font(.system(size: 16).monospacedDigit())
@@ -136,9 +136,9 @@ struct CustomSizeRangeSheetView: View {
                             .foregroundColor(.secondary)
                     }
                 } header: {
-                    Text("File Size Range (MB)")
+                    Text("Rentang Ukuran File (MB)")
                 } footer: {
-                    Text("Leave either field empty for an open-ended range (1 GB = 1000 MB).")
+                    Text("Kosongkan salah satu kolom jika tanpa batas (1 GB = 1000 MB).")
                 }
 
                 if hasExistingCustom {
@@ -149,7 +149,7 @@ struct CustomSizeRangeSheetView: View {
                         } label: {
                             HStack {
                                 Spacer()
-                                Text("Reset Size Filter")
+                                Text("Reset Filter Ukuran")
                                     .foregroundColor(Color(UIColor.systemRed))
                                 Spacer()
                             }
@@ -157,17 +157,17 @@ struct CustomSizeRangeSheetView: View {
                     }
                 }
             }
-            .navigationTitle("Custom Size")
+            .navigationTitle("Ukuran Khusus")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Cancel") {
+                    Button("Batal") {
                         dismiss()
                     }
                 }
 
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Apply") {
+                    Button("Terapkan") {
                         applyParsedRange()
                         dismiss()
                     }

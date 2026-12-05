@@ -239,6 +239,32 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
         var nextCacheEntries: [String: CachedAssetInspection] = [:]
         nextCacheEntries.reserveCapacity(totalCount)
 
+        // Prioritize Videos & Screen Recordings first so the biggest space hogs appear in ~1–2 seconds.
+        var videoIndices: [Int] = []
+        var imageIndices: [Int] = []
+        videoIndices.reserveCapacity(min(totalCount, 1024))
+        imageIndices.reserveCapacity(totalCount)
+
+        autoreleasepool {
+            for index in 0..<totalCount {
+                if cancellationToken.isCancelled { break }
+                let asset = fetchResult.object(at: index)
+                if asset.mediaType == .video {
+                    videoIndices.append(index)
+                } else {
+                    imageIndices.append(index)
+                }
+            }
+        }
+
+        if cancellationToken.isCancelled {
+            continuation.finish()
+            return
+        }
+
+        let videoCount = videoIndices.count
+        let orderedIndices = videoIndices + imageIndices
+
         var scannedItems: [MediaItem] = []
         scannedItems.reserveCapacity(totalCount)
 
@@ -246,10 +272,11 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
         var localBytes: Int64 = 0
         var newlyInspectedSinceLastSave = 0
         var hasYieldedInitialList = false
+        var hasFlushedVideoMilestone = (videoCount == 0)
 
-        let batchSize = 150
-        let initialFlushThreshold = 40
-        let listFlushInterval = 600
+        let batchSize = 240
+        let initialFlushThreshold = 30
+        let listFlushInterval = 2500
         var lastListFlushCount = 0
         var lastProgressYieldTime = CFAbsoluteTimeGetCurrent()
 
@@ -257,7 +284,6 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
         while batchStart < totalCount {
             if cancellationToken.isCancelled {
                 if newlyInspectedSinceLastSave > 0 {
-                    // Merge already-cached entries so interrupted scans still resume cleanly.
                     for (key, value) in cachedEntries where nextCacheEntries[key] == nil {
                         nextCacheEntries[key] = value
                     }
@@ -278,7 +304,8 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
 
             autoreleasepool {
                 for offset in 0..<countInBatch {
-                    let asset = fetchResult.object(at: batchStart + offset)
+                    let assetIndex = orderedIndices[batchStart + offset]
+                    let asset = fetchResult.object(at: assetIndex)
                     batchAssets.append(asset)
 
                     let modTimestamp = asset.modificationDate?.timeIntervalSince1970
@@ -314,7 +341,7 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
                 let assetsSnapshot = batchAssets
                 let missesSnapshot = cacheMissSlots
                 let missCount = missesSnapshot.count
-                let workerCount = min(4, missCount)
+                let workerCount = min(6, missCount)
                 let slotBuffer = ConcurrentSlotBuffer<(item: MediaItem, cacheRecord: CachedAssetInspection)>(count: missCount)
 
                 DispatchQueue.concurrentPerform(iterations: workerCount) { workerIndex in
@@ -382,7 +409,9 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
                 }
             }
 
-            if newlyInspectedSinceLastSave >= 1000 {
+            let scannedCount = batchEnd
+            let justFinishedVideos = !hasFlushedVideoMilestone && scannedCount >= videoCount
+            if justFinishedVideos || newlyInspectedSinceLastSave >= 1500 {
                 newlyInspectedSinceLastSave = 0
                 var merged = cachedEntries
                 for (key, value) in nextCacheEntries {
@@ -391,18 +420,24 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
                 metadataCache.save(merged)
             }
 
-            let scannedCount = batchEnd
             let now = CFAbsoluteTimeGetCurrent()
             let shouldFlushEarlyList = !hasYieldedInitialList && scannedCount >= initialFlushThreshold
             let shouldFlushBatchList = (scannedCount - lastListFlushCount) >= listFlushInterval
-            let shouldFlushList = shouldFlushEarlyList || shouldFlushBatchList
+            let shouldFlushList = shouldFlushEarlyList || justFinishedVideos || shouldFlushBatchList
 
             if scannedCount < totalCount && (shouldFlushList || (now - lastProgressYieldTime) >= 0.2) {
                 lastProgressYieldTime = now
                 if shouldFlushList {
                     hasYieldedInitialList = true
+                    if justFinishedVideos {
+                        hasFlushedVideoMilestone = true
+                    }
                     lastListFlushCount = scannedCount
                 }
+                let statusMsg = scannedCount <= videoCount
+                    ? "Memeriksa video besar…"
+                    : "Memeriksa foto & screenshot…"
+
                 let snapshot = LibraryScanSnapshot(
                     items: shouldFlushList ? scannedItems : [],
                     scannedCount: scannedCount,
@@ -410,7 +445,8 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
                     totalBytes: totalBytes,
                     localBytes: localBytes,
                     isCompleted: false,
-                    includesItemList: shouldFlushList
+                    includesItemList: shouldFlushList,
+                    statusMessage: statusMsg
                 )
                 continuation.yield(snapshot)
             }

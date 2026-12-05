@@ -103,11 +103,11 @@ struct MediaPreviewSheetView: View {
                 .scaleEffect(1.15)
 
             if let progress = downloadProgress, progress < 1.0 {
-                Text("Downloading from iCloud… \(Int((progress * 100).rounded()))%")
+                Text("Mengunduh dari iCloud… \(Int((progress * 100).rounded()))%")
                     .font(.system(size: 13, weight: .medium).monospacedDigit())
                     .foregroundColor(.white.opacity(0.85))
             } else if isLoadingMedia {
-                Text(isVideoKind ? "Preparing Video…" : "Loading Full Resolution…")
+                Text(isVideoKind ? "Menyiapkan Video…" : "Memuat Resolusi Penuh…")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(.white.opacity(0.75))
             }
@@ -138,7 +138,7 @@ struct MediaPreviewSheetView: View {
             HStack(spacing: 6) {
                 Image(systemName: currentItem.kind.systemImageName)
                     .font(.system(size: 12, weight: .semibold))
-                Text(currentItem.kind.displayName)
+                Text(currentItem.kind.indonesianShortName)
                     .font(.system(size: 13, weight: .semibold))
 
                 if let index = currentIndex {
@@ -204,7 +204,7 @@ struct MediaPreviewSheetView: View {
                     HStack(spacing: 8) {
                         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                             .font(.system(size: 18, weight: .semibold))
-                        Text(isSelected ? "Selected" : "Select for Deletion")
+                        Text(isSelected ? "Dipilih untuk Dihapus" : "Pilih untuk Dihapus")
                             .font(.system(size: 15, weight: .semibold))
                     }
                     .foregroundColor(.white)
@@ -242,7 +242,7 @@ struct MediaPreviewSheetView: View {
     private var metadataCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text(metadata?.fileName ?? "Loading filename…")
+                Text(metadata?.fileName ?? "Memuat nama file…")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(.white)
                     .lineLimit(1)
@@ -250,9 +250,9 @@ struct MediaPreviewSheetView: View {
                 Spacer()
 
                 HStack(spacing: 4) {
-                    Image(systemName: currentItem.isLocallyAvailable ? "internaldrive" : "icloud")
+                    Image(systemName: currentItem.isLocallyAvailable ? "iphone" : "icloud")
                         .font(.system(size: 11, weight: .semibold))
-                    Text(currentItem.isLocallyAvailable ? "On Device" : "iCloud")
+                    Text(currentItem.isLocallyAvailable ? "Di iPhone" : "iCloud")
                         .font(.system(size: 11, weight: .semibold))
                 }
                 .foregroundColor(currentItem.isLocallyAvailable ? Color(UIColor.systemGreen) : Color(UIColor.systemBlue))
@@ -263,12 +263,12 @@ struct MediaPreviewSheetView: View {
 
             VStack(spacing: 6) {
                 metadataRow(
-                    label: "Exact Size",
+                    label: "Ukuran Asli",
                     value: "\(currentItem.formattedFileSize) (\(currentItem.formattedExactBytes))"
                 )
 
                 metadataRow(
-                    label: "Dimensions",
+                    label: "Resolusi",
                     value: currentItem.formattedDimensions.isEmpty ? "—" : "\(currentItem.formattedDimensions) px"
                 )
 
@@ -280,8 +280,8 @@ struct MediaPreviewSheetView: View {
                 }
 
                 metadataRow(
-                    label: "Created",
-                    value: currentItem.creationDate.map { Self.detailDateFormatter.string(from: $0) } ?? "Unknown"
+                    label: "Tanggal",
+                    value: currentItem.creationDate.map { Self.detailDateFormatter.string(from: $0) } ?? "Tidak diketahui"
                 )
             }
         }

@@ -1,17 +1,18 @@
 import SwiftUI
 
-/// Main Apple Minimalist gallery view combining the collapsible iPhone-Storage header,
-/// sticky 2-row filter bar, chronological section grouping, 3-column grid / detailed list switching,
-/// floating selection bar, and full-screen inspection preview.
+/// Main Apple Minimalist gallery view designed for everyday users with Smart Cleanup shortcuts,
+/// collapsible storage summary, simplified filter controls, floating selection bar, and quick preview.
 struct GalleryView: View {
     @ObservedObject var viewModel: GalleryViewModel
+
+    @AppStorage("hasDismissedUsageTip") private var hasDismissedUsageTip = false
 
     @State private var isShowingDateRangeSheet = false
     @State private var isShowingCustomSizeSheet = false
     @State private var isShowingReviewSheet = false
     @State private var previewingItem: MediaItem?
 
-    private let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
+    private let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 3), count: 3)
     private let gridTargetSize = CGSize(width: 140, height: 140)
     private let listThumbnailSize = CGSize(width: 60, height: 60)
     private let preheatLookahead = 15
@@ -36,6 +37,7 @@ struct GalleryView: View {
 
                 StickyFilterBarView(
                     criteria: viewModel.criteria,
+                    onSelectSmartShortcut: viewModel.applySmartShortcut,
                     onSelectTimeGrouping: viewModel.setTimeGroupingMode,
                     onTapDateRange: { isShowingDateRangeSheet = true },
                     onSelectSortOrder: viewModel.setSortOrder,
@@ -85,7 +87,7 @@ struct GalleryView: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
                 if viewModel.selectedCount > 0 {
-                    Button("Clear Selection") {
+                    Button("Batal Pilih") {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                             viewModel.clearSelection()
                         }
@@ -93,7 +95,7 @@ struct GalleryView: View {
                     .font(.system(size: 15, weight: .medium))
                     .foregroundColor(Color(UIColor.systemBlue))
                 } else {
-                    Button(viewModel.isSelectionMode ? "Done" : "Select") {
+                    Button(viewModel.isSelectionMode ? "Selesai" : "Pilih") {
                         viewModel.toggleSelectionMode()
                     }
                     .font(.system(size: 16, weight: viewModel.isSelectionMode ? .semibold : .regular))
@@ -134,7 +136,7 @@ struct GalleryView: View {
             MediaPreviewSheetView(viewModel: viewModel, item: item)
         }
         .alert(
-            "Unable to Delete",
+            "Gagal Menghapus",
             isPresented: Binding(
                 get: { viewModel.deletionErrorMessage != nil },
                 set: { if !$0 { viewModel.deletionErrorMessage = nil } }
@@ -155,14 +157,14 @@ struct GalleryView: View {
             Image(systemName: "photo.on.rectangle.angled")
                 .foregroundColor(Color(UIColor.systemBlue))
 
-            Text("Limited Access · Only selected photos are visible")
+            Text("Akses Terbatas · Hanya foto terpilih yang terlihat")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(.secondary)
                 .lineLimit(1)
 
             Spacer()
 
-            Button("Manage") {
+            Button("Atur") {
                 viewModel.presentLimitedLibraryPicker()
             }
             .font(.system(size: 12, weight: .semibold))
@@ -173,9 +175,50 @@ struct GalleryView: View {
         .background(Color(UIColor.secondarySystemGroupedBackground))
     }
 
+    private var beginnerTipBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "lightbulb.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(Color(UIColor.systemYellow))
+
+            Text("Ketuk item untuk memilih · Tahan (tekan lama) untuk lihat & putar video")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 4)
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    hasDismissedUsageTip = true
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(Color(UIColor.tertiaryLabel))
+                    .padding(4)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Tutup Tips")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(UIColor.secondarySystemGroupedBackground))
+        )
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+    }
+
     private var contentScrollView: some View {
         ScrollView {
             ScanErrorBannerView(scanProgress: viewModel.scanProgressState)
+
+            if !hasDismissedUsageTip && !viewModel.filteredItems.isEmpty {
+                beginnerTipBanner
+            }
 
             if viewModel.filteredItems.isEmpty {
                 GalleryEmptyStateView(
@@ -217,7 +260,7 @@ struct GalleryView: View {
     private func sectionContent(for section: MediaSection) -> some View {
         switch viewModel.displayMode {
         case .grid:
-            LazyVGrid(columns: gridColumns, spacing: 2) {
+            LazyVGrid(columns: gridColumns, spacing: 3) {
                 ForEach(section.items) { item in
                     MediaGridCellView(
                         item: item,
@@ -238,6 +281,8 @@ struct GalleryView: View {
                     }
                 }
             }
+            .padding(.horizontal, 3)
+            .padding(.top, 4)
             .padding(.bottom, 10)
 
         case .list:
@@ -276,7 +321,7 @@ struct GalleryView: View {
                 .foregroundColor(Color(UIColor.systemBlue))
         }
         .accessibilityLabel(
-            viewModel.displayMode == .grid ? "Switch to Detailed List" : "Switch to 3-Column Grid"
+            viewModel.displayMode == .grid ? "Tampilan Daftar Detail" : "Tampilan Grid 3 Kolom"
         )
     }
 
@@ -306,20 +351,20 @@ private struct ScanControlToolbarButton: View {
                 Image(systemName: "xmark.circle")
                     .foregroundColor(Color(UIColor.systemBlue))
             }
-            .accessibilityLabel("Cancel Scan")
+            .accessibilityLabel("Hentikan Scan")
         } else {
             Menu {
                 Button(action: onQuickRefresh) {
-                    Label("Quick Refresh", systemImage: "arrow.clockwise")
+                    Label("Segarkan Cepat", systemImage: "arrow.clockwise")
                 }
                 Button(action: onFullRescan) {
-                    Label("Full Rescan (Clear Cache)", systemImage: "arrow.triangle.2.circlepath")
+                    Label("Scan Ulang Total (Hapus Cache)", systemImage: "arrow.triangle.2.circlepath")
                 }
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .foregroundColor(Color(UIColor.systemBlue))
             }
-            .accessibilityLabel("Rescan Options")
+            .accessibilityLabel("Opsi Scan Ulang")
         }
     }
 }
@@ -389,7 +434,7 @@ private struct GalleryEmptyStateView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.counterclockwise")
                             .font(.system(size: 13, weight: .semibold))
-                        Text("Reset Filters")
+                        Text("Reset Filter")
                             .font(.system(size: 14, weight: .semibold))
                     }
                     .foregroundColor(.white)
@@ -402,7 +447,7 @@ private struct GalleryEmptyStateView: View {
             } else if !scanProgress.phase.isScanning && !hasAnyItems {
                 if authorizationState == .limited {
                     Button(action: onSelectPhotos) {
-                        Text("Select Photos")
+                        Text("Pilih Foto")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(.white)
                             .padding(.horizontal, 18)
@@ -412,7 +457,7 @@ private struct GalleryEmptyStateView: View {
                     .buttonStyle(.plain)
                     .padding(.top, 4)
                 } else {
-                    Button("Rescan Library", action: onRescan)
+                    Button("Scan Ulang Galeri", action: onRescan)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(Color(UIColor.systemBlue))
                         .padding(.top, 4)
@@ -429,24 +474,24 @@ private struct GalleryEmptyStateView: View {
 
     private var title: String {
         if scanProgress.phase.isScanning {
-            return "Scanning Photo Library…"
+            return "Sedang Memeriksa Galeri…"
         }
         if !hasAnyItems {
-            return authorizationState == .limited ? "No Photos Selected" : "No Photos or Videos"
+            return authorizationState == .limited ? "Belum Ada Foto Dipilih" : "Galeri Kosong"
         }
-        return "No Matching Media"
+        return "Tidak Ada File yang Cocok"
     }
 
     private var subtitle: String {
         if scanProgress.phase.isScanning {
-            return "Calculating exact resource sizes on-device…"
+            return "Video berukuran besar akan ditampilkan terlebih dahulu…"
         }
         if !hasAnyItems {
             return authorizationState == .limited
-                ? "Grant access to more photos to inspect your library storage."
-                : "No photos or videos were found in your library."
+                ? "Pilih beberapa foto agar bisa memeriksa penggunaan ruang penyimpanannya."
+                : "Tidak ditemukan foto atau video di galeri Anda."
         }
-        return "No media items match your active date, size, or media type filters."
+        return "Coba ubah atau reset filter ukuran, tanggal, atau tipe media."
     }
 }
 
