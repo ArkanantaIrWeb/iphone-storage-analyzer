@@ -1,5 +1,6 @@
 import Foundation
 import Photos
+import PhotosUI
 import UIKit
 
 /// Errors thrown by `PhotoLibraryService`.
@@ -292,7 +293,7 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
         for index in 0..<assets.count {
             if cancellationToken.isCancelled { break }
             autoreleasepool {
-                identifiers.insert(assets.object(at: index).localIdentifier)
+                _ = identifiers.insert(assets.object(at: index).localIdentifier)
             }
         }
         return identifiers
@@ -342,20 +343,9 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
 
     private static func isPrimaryMediaResourceType(_ type: PHAssetResourceType) -> Bool {
         switch type {
-        case .photo,
-             .video,
-             .pairedVideo,
-             .fullSizePhoto,
-             .fullSizeVideo,
-             .alternatePhoto,
-             .fullSizePairedVideo,
-             .adjustmentBasePhoto,
-             .adjustmentBaseVideo,
-             .adjustmentBasePairedVideo:
-            return true
         case .audio, .adjustmentData:
             return false
-        @unknown default:
+        default:
             return true
         }
     }
