@@ -354,7 +354,7 @@ struct StorageSegment: Identifiable, Equatable {
 }
 
 /// Aggregated monthly storage entry for the Dashboard Cockpit "Berdasarkan Bulan" section.
-struct MonthStorageSummary: Identifiable, Equatable {
+struct MonthStorageSummary: Identifiable, Equatable, Hashable {
     let id: String
     let title: String
     let startDate: Date
@@ -550,6 +550,13 @@ struct FilterCriteria: Equatable {
             screenshotAndRecordingBytes: srBytes,
             totalReclaimableEstimateBytes: bigVideoBytes + srBytes
         )
+    }
+
+    static func allMonthsBySize(
+        from items: [MediaItem],
+        calendar: Calendar = .current
+    ) -> [MonthStorageSummary] {
+        topHeaviestMonths(from: items, limit: Int.max, calendar: calendar)
     }
 
     static func topHeaviestMonths(

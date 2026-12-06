@@ -126,10 +126,27 @@ final class GalleryViewModel: ObservableObject {
     @Published private(set) var storageSegments: [StorageSegment] = []
     @Published private(set) var librarySegments: [StorageSegment] = []
     @Published private(set) var topHeaviestMonths: [MonthStorageSummary] = []
+    @Published private(set) var allMonthsBySize: [MonthStorageSummary] = []
     @Published private(set) var quickCleanupStats: QuickCleanupStats = .empty
     @Published private(set) var filteredTotalBytes: Int64 = 0
     @Published private(set) var iCloudOnlyCount: Int = 0
     @Published private(set) var lifetimeFreedBytes: Int64
+
+    // MARK: - Swipe Triage State
+    @Published var activeSwipeSession: SwipeSessionFilter = .biggestVideos {
+        didSet {
+            guard activeSwipeSession != oldValue else { return }
+            if activeSwipeSession.sessionStorageKey != oldValue.sessionStorageKey {
+                swipeSessionFreedBytes = 0
+            }
+            recomputeSwipeDeck()
+        }
+    }
+    @Published private(set) var swipeSessionItems: [MediaItem] = []
+    @Published private(set) var swipeRemainingItems: [MediaItem] = []
+    @Published private(set) var swipeReviewedIDsBySession: [String: Set<String>] = [:]
+    @Published private(set) var swipeHistory: [SwipeDecision] = []
+    @Published private(set) var swipeSessionFreedBytes: Int64 = 0
 
     @Published var selectedTab: AppTab = .summary
     @Published var displayMode: GalleryDisplayMode = .grid {
@@ -194,6 +211,49 @@ final class GalleryViewModel: ObservableObject {
         MediaSizeFormatter.string(fromByteCount: selectedTotalBytes)
     }
 
+    var swipeTotalCountInSession: Int {
+        swipeSessionItems.count
+    }
+
+    var swipeReviewedCountInSession: Int {
+        max(0, swipeSessionItems.count - swipeRemainingItems.count)
+    }
+
+    var swipeCanUndo: Bool {
+        !swipeHistory.isEmpty
+    }
+
+    var swipeSessionQueuedStats: (count: Int, bytes: Int64) {
+        guard !selectedItemIDs.isEmpty else { return (0, 0) }
+        var count = 0
+        var bytes: Int64 = 0
+        for item in swipeSessionItems where selectedItemIDs.contains(item.id) {
+            count += 1
+            bytes += item.fileSize
+        }
+        return (count, bytes)
+    }
+
+    var formattedSwipeSessionFreedSize: String {
+        MediaSizeFormatter.string(fromByteCount: swipeSessionFreedBytes)
+    }
+
+    /// Returns the heaviest month different from the active session that still has unreviewed media.
+    var nextHeaviestUnfinishedMonth: MonthStorageSummary? {
+        let activeKey = activeSwipeSession.sessionStorageKey
+        return allMonthsBySize.first { month in
+            guard month.id != activeKey else { return false }
+            let reviewed = swipeReviewedIDsBySession[month.id] ?? []
+            return items.contains { item in
+                guard !reviewed.contains(item.id),
+                      let date = item.creationDate else {
+                    return false
+                }
+                return date >= month.startDate && date <= month.endDate
+            }
+        }
+    }
+
     /// All currently selected items across filters, sorted largest first for review.
     var selectedItemsSortedBySize: [MediaItem] {
         guard !selectedItemIDs.isEmpty else { return [] }
@@ -219,11 +279,13 @@ final class GalleryViewModel: ObservableObject {
     private let photoService: PhotoLibraryServicing
     private let thumbnailLoader: ThumbnailLoading
     private let userDefaults: UserDefaults
+    private let swipeProgressStore: SwipeProgressStore
     private let taskStore = TaskStore()
     private var hasAppeared = false
     private var suppressNextObserverRescan = false
     private var hasPendingExternalChange = false
     private var filterGeneration: UInt64 = 0
+    private var swipeGeneration: UInt64 = 0
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var isHydratingCache = false
 
@@ -235,8 +297,10 @@ final class GalleryViewModel: ObservableObject {
         self.photoService = photoService
         self.thumbnailLoader = thumbnailLoader
         self.userDefaults = userDefaults
+        self.swipeProgressStore = SwipeProgressStore(userDefaults: userDefaults)
         self.authorizationState = photoService.currentAuthorizationState()
         self.lifetimeFreedBytes = Int64(max(0, userDefaults.double(forKey: Self.lifetimeFreedStorageKey)))
+        self.swipeReviewedIDsBySession = swipeProgressStore.allReviewedSets()
     }
 
     convenience init() {
@@ -311,15 +375,30 @@ final class GalleryViewModel: ObservableObject {
                 return
             }
 
+            let activeSwipe = activeSwipeSession
+            let reviewedMap = swipeReviewedIDsBySession
             let prepared = await Task.detached(priority: .userInitiated) {
                 let filtered = activeCriteria.apply(to: cachedItems)
                 let filteredBytes = filtered.reduce(into: Int64(0)) { $0 += $1.fileSize }
                 let segments = FilterCriteria.storageSegments(from: filtered)
                 let nextSections = activeCriteria.buildSections(from: filtered)
                 let allSegments = FilterCriteria.storageSegments(from: cachedItems)
-                let months = FilterCriteria.topHeaviestMonths(from: cachedItems, limit: 3)
+                let allMonths = FilterCriteria.allMonthsBySize(from: cachedItems)
                 let cleanup = FilterCriteria.quickCleanupStats(from: cachedItems)
-                return (filtered, filteredBytes, segments, nextSections, allSegments, months, cleanup)
+                let swipeItems = activeSwipe.matchingItems(from: cachedItems)
+                let reviewed = reviewedMap[activeSwipe.sessionStorageKey] ?? []
+                let swipeRemaining = swipeItems.filter { !reviewed.contains($0.id) }
+                return (
+                    filtered,
+                    filteredBytes,
+                    segments,
+                    nextSections,
+                    allSegments,
+                    allMonths,
+                    cleanup,
+                    swipeItems,
+                    swipeRemaining
+                )
             }.value
 
             self.isHydratingCache = false
@@ -329,8 +408,15 @@ final class GalleryViewModel: ObservableObject {
                 self.items = cachedItems
                 self.recomputeLibraryTotals()
                 self.librarySegments = prepared.4
-                self.topHeaviestMonths = prepared.5
+                self.allMonthsBySize = prepared.5
+                self.topHeaviestMonths = Array(prepared.5.prefix(3))
                 self.quickCleanupStats = prepared.6
+                if self.activeSwipeSession == activeSwipe {
+                    self.swipeSessionItems = prepared.7
+                    self.swipeRemainingItems = prepared.8
+                } else {
+                    self.recomputeSwipeDeck()
+                }
                 if self.criteria == activeCriteria {
                     self.filteredItems = prepared.0
                     self.filteredTotalBytes = prepared.1
@@ -466,6 +552,114 @@ final class GalleryViewModel: ObservableObject {
         selectedTab = .explore
     }
 
+    // MARK: - Swipe Triage Actions
+
+    func selectSwipeSession(_ session: SwipeSessionFilter) {
+        Haptics.selectionChanged()
+        if activeSwipeSession != session {
+            activeSwipeSession = session
+        }
+    }
+
+    func openSwipeForBigVideos() {
+        Haptics.selectionChanged()
+        activeSwipeSession = .biggestVideos
+        selectedTab = .swipe
+    }
+
+    func openSwipeForScreenshots() {
+        Haptics.selectionChanged()
+        activeSwipeSession = .screenshots
+        selectedTab = .swipe
+    }
+
+    func openSwipeForMonth(_ month: MonthStorageSummary) {
+        Haptics.selectionChanged()
+        activeSwipeSession = .month(month)
+        selectedTab = .swipe
+    }
+
+    func openSwipeForOnThisDay() {
+        Haptics.selectionChanged()
+        activeSwipeSession = .onThisDay()
+        selectedTab = .swipe
+    }
+
+    func openSwipeForAllMedia() {
+        Haptics.selectionChanged()
+        activeSwipeSession = .allMedia
+        selectedTab = .swipe
+    }
+
+    func commitSwipeDecision(for item: MediaItem, markForDeletion: Bool) {
+        let sessionKey = activeSwipeSession.sessionStorageKey
+        Haptics.impact(markForDeletion ? .medium : .light)
+
+        _ = setSelection(markForDeletion, for: item, emitHaptic: false)
+        swipeProgressStore.markReviewed(item.id, for: sessionKey)
+
+        var reviewed = swipeReviewedIDsBySession[sessionKey] ?? []
+        reviewed.insert(item.id)
+        swipeReviewedIDsBySession[sessionKey] = reviewed
+
+        swipeRemainingItems.removeAll { $0.id == item.id }
+        swipeHistory.append(
+            SwipeDecision(
+                sessionKey: sessionKey,
+                itemID: item.id,
+                markedForDeletion: markForDeletion
+            )
+        )
+    }
+
+    func undoLastSwipeDecision() {
+        guard let last = swipeHistory.popLast() else { return }
+        Haptics.selectionChanged()
+
+        swipeProgressStore.unmarkReviewed(last.itemID, for: last.sessionKey)
+        if var reviewed = swipeReviewedIDsBySession[last.sessionKey] {
+            reviewed.remove(last.itemID)
+            if reviewed.isEmpty {
+                swipeReviewedIDsBySession.removeValue(forKey: last.sessionKey)
+            } else {
+                swipeReviewedIDsBySession[last.sessionKey] = reviewed
+            }
+        }
+
+        if last.markedForDeletion, let item = items.first(where: { $0.id == last.itemID }) {
+            _ = setSelection(false, for: item, emitHaptic: false)
+        }
+
+        // If the undone card belongs to another month/session, jump back to it cleanly.
+        if last.sessionKey != activeSwipeSession.sessionStorageKey {
+            if let matchedMonth = allMonthsBySize.first(where: { $0.id == last.sessionKey }) {
+                activeSwipeSession = .month(matchedMonth)
+                return
+            } else if last.sessionKey == SwipeSessionFilter.biggestVideos.sessionStorageKey {
+                activeSwipeSession = .biggestVideos
+                return
+            } else if last.sessionKey == SwipeSessionFilter.screenshots.sessionStorageKey {
+                activeSwipeSession = .screenshots
+                return
+            } else if last.sessionKey == SwipeSessionFilter.allMedia.sessionStorageKey {
+                activeSwipeSession = .allMedia
+                return
+            }
+        }
+
+        rebuildSwipeRemainingItems()
+    }
+
+    func resetActiveSwipeSession() {
+        let sessionKey = activeSwipeSession.sessionStorageKey
+        Haptics.selectionChanged()
+        swipeProgressStore.resetSession(for: sessionKey)
+        swipeReviewedIDsBySession.removeValue(forKey: sessionKey)
+        swipeHistory.removeAll { $0.sessionKey == sessionKey }
+        swipeSessionFreedBytes = 0
+        rebuildSwipeRemainingItems()
+    }
+
     func setTimeGroupingMode(_ mode: TimeGroupingMode) {
         guard criteria.timeGroupingMode != mode else { return }
         Haptics.selectionChanged()
@@ -571,18 +765,22 @@ final class GalleryViewModel: ObservableObject {
         }
     }
 
-    /// Sets selection state directly for drag-to-select; returns `true` if state changed.
+    /// Sets selection state directly for drag-to-select and Swipe triage; returns `true` if state changed.
     @discardableResult
-    func setSelection(_ selected: Bool, for item: MediaItem) -> Bool {
+    func setSelection(_ selected: Bool, for item: MediaItem, emitHaptic: Bool = true) -> Bool {
         if selected {
             guard !selectedItemIDs.contains(item.id) else { return false }
             selectedItemIDs.insert(item.id)
-            Haptics.selectionChanged()
+            if emitHaptic {
+                Haptics.selectionChanged()
+            }
             return true
         } else {
             guard selectedItemIDs.contains(item.id) else { return false }
             selectedItemIDs.remove(item.id)
-            Haptics.selectionChanged()
+            if emitHaptic {
+                Haptics.selectionChanged()
+            }
             return true
         }
     }
@@ -634,8 +832,19 @@ final class GalleryViewModel: ObservableObject {
             }
 
             let deletedIDs = Set(targets.map(\.id))
+            let sessionDeletedBytes = swipeSessionItems.reduce(into: Int64(0)) { total, item in
+                if deletedIDs.contains(item.id) {
+                    total += item.fileSize
+                }
+            }
+            swipeSessionFreedBytes += sessionDeletedBytes
+
             items.removeAll { deletedIDs.contains($0.id) }
             selectedItemIDs.subtract(deletedIDs)
+            swipeHistory.removeAll { deletedIDs.contains($0.itemID) }
+            swipeProgressStore.pruneIDs(deletedIDs)
+            swipeReviewedIDsBySession = swipeProgressStore.allReviewedSets()
+
             if selectedItemIDs.isEmpty {
                 isSelectionMode = false
             }
@@ -643,6 +852,7 @@ final class GalleryViewModel: ObservableObject {
             recomputeLibraryTotals()
             recomputeSummaryAnalytics()
             recomputeFilteredState()
+            recomputeSwipeDeck()
             recordLifetimeFreedBytes(freedBytes)
             showFreedToast(bytes: freedBytes)
             Haptics.notifySuccess()
@@ -797,6 +1007,7 @@ final class GalleryViewModel: ObservableObject {
             }
             recomputeSummaryAnalytics()
             recomputeFilteredState()
+            recomputeSwipeDeck()
         }
 
         if snapshot.isCompleted {
@@ -830,7 +1041,11 @@ final class GalleryViewModel: ObservableObject {
         storageSegments = []
         librarySegments = []
         topHeaviestMonths = []
+        allMonthsBySize = []
         quickCleanupStats = .empty
+        swipeSessionItems = []
+        swipeRemainingItems = []
+        swipeSessionFreedBytes = 0
         filteredTotalBytes = 0
         iCloudOnlyCount = 0
         selectedItemIDs.removeAll()
@@ -841,22 +1056,55 @@ final class GalleryViewModel: ObservableObject {
         let snapshotItems = items
         if snapshotItems.count <= 1200 {
             librarySegments = FilterCriteria.storageSegments(from: snapshotItems)
-            topHeaviestMonths = FilterCriteria.topHeaviestMonths(from: snapshotItems, limit: 3)
+            let months = FilterCriteria.allMonthsBySize(from: snapshotItems)
+            allMonthsBySize = months
+            topHeaviestMonths = Array(months.prefix(3))
             quickCleanupStats = FilterCriteria.quickCleanupStats(from: snapshotItems)
             return
         }
 
         Task.detached(priority: .userInitiated) { [weak self] in
             let segments = FilterCriteria.storageSegments(from: snapshotItems)
-            let months = FilterCriteria.topHeaviestMonths(from: snapshotItems, limit: 3)
+            let months = FilterCriteria.allMonthsBySize(from: snapshotItems)
             let stats = FilterCriteria.quickCleanupStats(from: snapshotItems)
             await MainActor.run {
                 guard let self = self, self.items.count == snapshotItems.count else { return }
                 self.librarySegments = segments
-                self.topHeaviestMonths = months
+                self.allMonthsBySize = months
+                self.topHeaviestMonths = Array(months.prefix(3))
                 self.quickCleanupStats = stats
             }
         }
+    }
+
+    private func recomputeSwipeDeck() {
+        swipeGeneration &+= 1
+        let generation = swipeGeneration
+        let snapshotItems = items
+        let session = activeSwipeSession
+        let reviewed = swipeReviewedIDsBySession[session.sessionStorageKey] ?? []
+
+        if snapshotItems.count <= 1200 {
+            let matching = session.matchingItems(from: snapshotItems)
+            swipeSessionItems = matching
+            swipeRemainingItems = matching.filter { !reviewed.contains($0.id) }
+            return
+        }
+
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let matching = session.matchingItems(from: snapshotItems)
+            let remaining = matching.filter { !reviewed.contains($0.id) }
+            await MainActor.run {
+                guard let self = self, self.swipeGeneration == generation else { return }
+                self.swipeSessionItems = matching
+                self.swipeRemainingItems = remaining
+            }
+        }
+    }
+
+    private func rebuildSwipeRemainingItems() {
+        let reviewed = swipeReviewedIDsBySession[activeSwipeSession.sessionStorageKey] ?? []
+        swipeRemainingItems = swipeSessionItems.filter { !reviewed.contains($0.id) }
     }
 
     private func recordLifetimeFreedBytes(_ addedBytes: Int64) {
@@ -958,6 +1206,12 @@ enum Haptics {
     static func selectionChanged() {
         let generator = UISelectionFeedbackGenerator()
         generator.selectionChanged()
+    }
+
+    @MainActor
+    static func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
+        let generator = UIImpactFeedbackGenerator(style: style)
+        generator.impactOccurred()
     }
 
     @MainActor

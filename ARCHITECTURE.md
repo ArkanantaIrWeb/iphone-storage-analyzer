@@ -30,6 +30,7 @@ Dokumentasi teknis lengkap aplikasi iOS **Storage Analyzer** (`com.storageanalyz
   - [`StorageAnalyzer/Models/PhotoAuthorizationState.swift`](StorageAnalyzer/Models/PhotoAuthorizationState.swift)
   - [`StorageAnalyzer/Models/MediaItem.swift`](StorageAnalyzer/Models/MediaItem.swift)
   - [`StorageAnalyzer/Models/FilterModels.swift`](StorageAnalyzer/Models/FilterModels.swift)
+  - [`StorageAnalyzer/Models/SwipeSessionModels.swift`](StorageAnalyzer/Models/SwipeSessionModels.swift) — `SwipeSessionFilter`, `SwipeDecision`, dan `SwipeProgressStore` (`UserDefaults`).
 - **Services**
   - [`StorageAnalyzer/Services/PhotoLibraryService.swift`](StorageAnalyzer/Services/PhotoLibraryService.swift)
   - [`StorageAnalyzer/Services/ScanMetadataCache.swift`](StorageAnalyzer/Services/ScanMetadataCache.swift)
@@ -39,10 +40,11 @@ Dokumentasi teknis lengkap aplikasi iOS **Storage Analyzer** (`com.storageanalyz
 - **Views & Components**
   - [`StorageAnalyzer/Views/ContentView.swift`](StorageAnalyzer/Views/ContentView.swift) — 3-tab `TabView` root container (`Ringkasan`, `Jelajah`, `Swipe`) + permission gate.
   - [`StorageAnalyzer/Views/PermissionView.swift`](StorageAnalyzer/Views/PermissionView.swift)
-  - [`StorageAnalyzer/Views/SummaryCockpitView.swift`](StorageAnalyzer/Views/SummaryCockpitView.swift) — Tab 1 (`Ringkasan`): `.insetGrouped` Apple iPhone Storage Dashboard Cockpit.
+  - [`StorageAnalyzer/Views/SummaryCockpitView.swift`](StorageAnalyzer/Views/SummaryCockpitView.swift) — Tab 1 (`Ringkasan`): `.insetGrouped` Apple iPhone Storage Dashboard Cockpit + peluncuran langsung Swipe & Jelajah untuk kategori dan seluruh bulan (`AllMonthsListView`).
   - [`StorageAnalyzer/Views/GalleryView.swift`](StorageAnalyzer/Views/GalleryView.swift) — Tab 2 (`Jelajah`): full-bleed Explorer grid & detail list.
-  - [`StorageAnalyzer/Views/SwipeTriageView.swift`](StorageAnalyzer/Views/SwipeTriageView.swift) — Tab 3 (`Swipe`): interactive swipe-to-triage deck scaffold.
+  - [`StorageAnalyzer/Views/SwipeTriageView.swift`](StorageAnalyzer/Views/SwipeTriageView.swift) — Tab 3 (`Swipe`): pengalaman Swipe-to-Clean lengkap dengan pemilih sesi, dek kartu spring-physics, ringkasan selesai, dan sinkronisasi keranjang.
   - [`StorageAnalyzer/Views/MediaThumbnailView.swift`](StorageAnalyzer/Views/MediaThumbnailView.swift)
+  - [`StorageAnalyzer/Views/Components/SwipeDeckView.swift`](StorageAnalyzer/Views/Components/SwipeDeckView.swift) — Dek kartu `interpolatingSpring`, efek kedalaman kartu berikutnya, kontrol `SwipeCardVideoPlayerController` (`AVPlayerLayer` auto-preview bisu), dan pelepasan buffer instan saat digeser.
   - [`StorageAnalyzer/Views/Components/StorageSegmentedBarView.swift`](StorageAnalyzer/Views/Components/StorageSegmentedBarView.swift)
   - [`StorageAnalyzer/Views/Components/StickyFilterBarView.swift`](StorageAnalyzer/Views/Components/StickyFilterBarView.swift)
   - [`StorageAnalyzer/Views/Components/MediaCollectionViews.swift`](StorageAnalyzer/Views/Components/MediaCollectionViews.swift)
@@ -156,8 +158,9 @@ Aplikasi menggunakan pola **Clean MVVM berbasis protocol injection**:
      - Bar filter tunggal ringkas (`Semua`, `Video`, `Foto`, `Screenshot`, `> 100 MB` + `Menu` Urutan/Grup Waktu + tombol `Filter` dengan titik indikator biru membuka `ExplorerFilterSheetView`).
      - Grid edge-to-edge (`2pt` spacing, `0pt` corner radius) dengan maks. 2 mikro-indikator per thumbnail (pil ukuran/durasi kanan-bawah + tanda centang kanan-atas hanya saat terpilih; tanpa ikon expand permanen).
      - Mendukung ketuk langsung ke Quick Preview, tahan/`Pilih` untuk masuk mode multi-seleksi, drag-to-select horizontal/diagonal dengan auto-scroll tepi, dan pinch-to-zoom kepadatan kolom.
-  4. **Tab 3 — `Swipe` (`SwipeTriageView`):**
-     - Antarmuka geser cepat (*triage deck*) untuk meninjau file satu per satu (geser kiri tandai hapus, geser kanan simpan, tombol undo & pratinjau penuh), tersinkronisasi penuh dengan `selectedItemIDs`.
+  4. **Tab 3 — `Swipe` (`SwipeTriageView` + `SwipeDeckView`):**
+     - Header pemilih sesi (*Video Terbesar*, *Bulan Terberat*, *Screenshot*, *Hari Ini di Tahun Lalu*, *Semua Media*) dan progres persisten di `UserDefaults` (`SwipeProgressStore`).
+     - Dek kartu dengan fisika `Animation.interpolatingSpring`, efek parallax kartu berikutnya, pratinjau video `AVPlayerLayer` bisu saat ketuk/diam, serta sinkronisasi penuh ke `selectedItemIDs` (*Review Basket*) dan tombol lanjut bulan terberat berikutnya.
   5. **Seleksi Persisten Lintas Tab (`SelectionChromeModifier`, `ReviewBasketSheetView`, `MediaPreviewSheetView`):**
      - Seleksi tetap bertahan di semua tab & filter; pil `.ultraThinMaterial` `"[X] Dipilih • [Total]"` + `"Tinjau"` tampil di atas tab bar dan membuka `ReviewBasketSheetView` serta mencatat penghematan kumulatif setelah penghapusan berhasil.
 

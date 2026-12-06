@@ -1,275 +1,527 @@
-import Photos
 import SwiftUI
 
-/// Tab 3: Apple HIG Swipe Triage deck scaffold synced with `GalleryViewModel` selection state.
+/// Tab 3: Flagship Apple HIG Swipe-to-Clean triage view synced with the shared Review Basket.
 struct SwipeTriageView: View {
     @ObservedObject var viewModel: GalleryViewModel
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var triagedIDs: Set<String> = []
-    @State private var history: [(id: String, markedForDeletion: Bool)] = []
+    @StateObject private var videoController = SwipeCardVideoPlayerController()
     @State private var dragOffset: CGSize = .zero
+    @State private var outgoingCard: OutgoingSwipeCard?
+    @State private var clearOutgoingTask: Task<Void, Never>?
     @State private var previewingItem: MediaItem?
+    @State private var isShowingReviewSheet = false
 
-    private let swipeThreshold: CGFloat = 95
-
-    private var candidates: [MediaItem] {
-        viewModel.items.filter { !triagedIDs.contains($0.id) }
+    private var remainingItems: [MediaItem] {
+        viewModel.swipeRemainingItems
     }
 
     private var currentItem: MediaItem? {
-        candidates.first
+        remainingItems.first
     }
 
-    private var nextItem: MediaItem? {
-        candidates.dropFirst().first
+    private var totalInSession: Int {
+        viewModel.swipeTotalCountInSession
+    }
+
+    private var reviewedInSession: Int {
+        viewModel.swipeReviewedCountInSession
+    }
+
+    private var progressFraction: Double {
+        guard totalInSession > 0 else { return 0 }
+        return Double(reviewedInSession) / Double(totalInSession)
     }
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 12) {
+            sessionPickerHeader
+
             if let item = currentItem {
-                progressHeader(remainingCount: candidates.count, totalCount: viewModel.items.count)
+                sessionProgressRow
 
-                Spacer(minLength: 4)
-
-                ZStack {
-                    if let upcoming = nextItem {
-                        triageCard(for: upcoming)
-                            .scaleEffect(0.95)
-                            .opacity(0.55)
-                            .allowsHitTesting(false)
+                SwipeDeckView(
+                    viewModel: viewModel,
+                    videoController: videoController,
+                    remainingItems: remainingItems,
+                    dragOffset: $dragOffset,
+                    outgoingCard: outgoingCard,
+                    onCommitSwipe: { swipedItem, markForDeletion in
+                        performSwipeCommit(for: swipedItem, markForDeletion: markForDeletion)
+                    },
+                    onOpenFullScreen: { tappedItem in
+                        videoController.releasePlayer()
+                        previewingItem = tappedItem
                     }
-
-                    triageCard(for: item)
-                        .offset(x: dragOffset.width, y: dragOffset.height * 0.12)
-                        .rotationEffect(reduceMotion ? .zero : .degrees(Double(dragOffset.width / 24)))
-                        .gesture(cardDragGesture(for: item))
-                }
+                )
                 .padding(.horizontal, 16)
 
-                Spacer(minLength: 4)
-
-                actionControls(for: item)
-                    .padding(.bottom, viewModel.selectedCount > 0 ? 74 : 16)
+                bottomControlsDock(for: item)
+            } else if totalInSession > 0 {
+                completionSummaryView
             } else {
-                emptyOrCompletedState
+                emptyCategoryStateView
             }
         }
-        .selectionFloatingChrome(viewModel: viewModel)
+        .padding(.bottom, 10)
+        .selectionFloatingChrome(viewModel: viewModel, showsFloatingBar: false)
         .background(Color(UIColor.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("Swipe")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
-                if !triagedIDs.isEmpty {
-                    Button("Ulang") {
-                        resetDeck()
+                Menu {
+                    if !viewModel.allMonthsBySize.isEmpty {
+                        Menu("Pilih Bulan") {
+                            ForEach(viewModel.allMonthsBySize) { month in
+                                Button {
+                                    viewModel.selectSwipeSession(.month(month))
+                                } label: {
+                                    Text("\(month.title) • \(month.formattedSize) (\(month.itemCount))")
+                                }
+                            }
+                        }
                     }
-                    .foregroundStyle(.blue)
+
+                    if reviewedInSession > 0 {
+                        Button(role: .destructive) {
+                            viewModel.resetActiveSwipeSession()
+                        } label: {
+                            Label("Ulangi Sesi Ini", systemImage: "arrow.counterclockwise")
+                        }
+                    }
+                } label: {
+                    Label("Sesi", systemImage: "ellipsis.circle")
+                        .labelStyle(.iconOnly)
                 }
             }
         }
         .fullScreenCover(item: $previewingItem) { item in
             MediaPreviewSheetView(viewModel: viewModel, item: item)
         }
-    }
-
-    // MARK: - Subviews
-
-    private func progressHeader(remainingCount: Int, totalCount: Int) -> some View {
-        HStack {
-            Text("\(remainingCount) dari \(totalCount) tersisa")
-                .font(.footnote.monospacedDigit())
-                .foregroundStyle(.secondary)
-
-            Spacer()
-
-            Text("Geser kiri hapus · kanan simpan")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+        .sheet(isPresented: $isShowingReviewSheet) {
+            ReviewBasketSheetView(viewModel: viewModel)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 8)
+        .onChange(of: viewModel.activeSwipeSession.sessionStorageKey) { _ in
+            dragOffset = .zero
+            outgoingCard = nil
+        }
+        .onDisappear {
+            clearOutgoingTask?.cancel()
+            videoController.releasePlayer()
+        }
     }
 
-    private func triageCard(for item: MediaItem) -> some View {
-        GeometryReader { geo in
-            let cardSize = geo.size
-            let targetSize = CGSize(width: 700, height: 700)
+    // MARK: - Session Picker Header
 
-            ZStack(alignment: .bottomLeading) {
-                MediaThumbnailView(
-                    item: item,
-                    targetSize: targetSize,
-                    cornerRadius: 20,
-                    loadThumbnail: viewModel.loadThumbnail,
-                    cancelRequest: viewModel.cancelThumbnailRequest
-                )
-                .frame(width: cardSize.width, height: cardSize.height)
-                .background(Color(UIColor.secondarySystemGroupedBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-
-                LinearGradient(
-                    colors: [Color.clear, Color.black.opacity(0.68)],
-                    startPoint: .center,
-                    endPoint: .bottom
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(item.formattedFileSize)
-                            .font(.title3.bold().monospacedDigit())
-                            .foregroundStyle(.white)
-
-                        if let duration = item.formattedDuration {
-                            Text("• \(duration)")
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(.white.opacity(0.9))
-                        }
-
-                        Spacer()
-
-                        Label(
-                            item.isLocallyAvailable ? "Di iPhone" : "iCloud",
-                            systemImage: item.isLocallyAvailable ? "iphone" : "icloud"
-                        )
-                        .font(.caption.bold())
-                        .foregroundStyle(.white.opacity(0.9))
-                    }
-
-                    HStack(spacing: 6) {
-                        Text(item.kind.indonesianShortName)
-                        if let date = item.creationDate {
-                            Text("·")
-                            Text(date, style: .date)
-                        }
-                    }
-                    .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.82))
+    private var sessionPickerHeader: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                sessionPillButton(
+                    title: "Video Terbesar",
+                    systemImage: "video.fill",
+                    isSelected: viewModel.activeSwipeSession == .biggestVideos
+                ) {
+                    viewModel.selectSwipeSession(.biggestVideos)
                 }
-                .padding(16)
 
-                swipeDecisionBadge
+                heaviestMonthHeaderChip
+
+                sessionPillButton(
+                    title: "Screenshot",
+                    systemImage: "camera.viewfinder",
+                    isSelected: viewModel.activeSwipeSession == .screenshots
+                ) {
+                    viewModel.selectSwipeSession(.screenshots)
+                }
+
+                sessionPillButton(
+                    title: "Hari Ini Tahun Lalu",
+                    systemImage: "clock.arrow.circlepath",
+                    isSelected: isOnThisDayActive
+                ) {
+                    viewModel.selectSwipeSession(.onThisDay())
+                }
+
+                sessionPillButton(
+                    title: "Semua Media",
+                    systemImage: "rectangle.stack.fill",
+                    isSelected: viewModel.activeSwipeSession == .allMedia
+                ) {
+                    viewModel.selectSwipeSession(.allMedia)
+                }
             }
-            .onAppear {
-                viewModel.updateThumbnailPreheatWindow(
-                    for: Array(candidates.prefix(4)),
-                    targetSize: targetSize
-                )
-            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
         }
-        .frame(maxWidth: 440, maxHeight: 500)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(item.kind.indonesianShortName), \(item.formattedFileSize)")
+        .padding(.top, 4)
     }
 
     @ViewBuilder
-    private var swipeDecisionBadge: some View {
-        if dragOffset.width < -24 {
-            VStack {
-                HStack {
-                    Spacer()
-                    Text("HAPUS")
-                        .font(.headline.bold())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(Color.red.opacity(0.92)))
-                        .opacity(min(1, Double(-dragOffset.width - 24) / 60))
+    private var heaviestMonthHeaderChip: some View {
+        if let month = displayedMonthInHeader {
+            if viewModel.allMonthsBySize.count > 1 {
+                Menu {
+                    ForEach(viewModel.allMonthsBySize) { entry in
+                        Button {
+                            viewModel.selectSwipeSession(.month(entry))
+                        } label: {
+                            Text("\(entry.title) • \(entry.formattedSize)")
+                        }
+                    }
+                } label: {
+                    sessionChipLabel(
+                        title: "\(month.title) • \(month.formattedSize)",
+                        systemImage: "calendar",
+                        trailingChevron: true,
+                        isSelected: isMonthSessionActive
+                    )
                 }
-                Spacer()
-            }
-            .padding(16)
-        } else if dragOffset.width > 24 {
-            VStack {
-                HStack {
-                    Text("SIMPAN")
-                        .font(.headline.bold())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(Color.green.opacity(0.92)))
-                        .opacity(min(1, Double(dragOffset.width - 24) / 60))
-                    Spacer()
+            } else {
+                sessionPillButton(
+                    title: "\(month.title) • \(month.formattedSize)",
+                    systemImage: "calendar",
+                    isSelected: isMonthSessionActive
+                ) {
+                    viewModel.selectSwipeSession(.month(month))
                 }
-                Spacer()
             }
-            .padding(16)
         }
     }
 
-    private func actionControls(for item: MediaItem) -> some View {
-        HStack(spacing: 26) {
-            Button {
-                undoLastSwipe()
-            } label: {
-                Image(systemName: "arrow.uturn.backward.circle.fill")
-                    .font(.system(size: 38))
-                    .foregroundStyle(history.isEmpty ? Color(UIColor.quaternaryLabel) : Color.secondary)
-            }
-            .buttonStyle(.plain)
-            .disabled(history.isEmpty)
-            .accessibilityLabel("Batalkan Geseran Terakhir")
+    private var displayedMonthInHeader: MonthStorageSummary? {
+        if case .month(let summary) = viewModel.activeSwipeSession {
+            return summary
+        }
+        return viewModel.allMonthsBySize.first
+    }
 
-            Button {
-                commitSwipe(for: item, markForDeletion: true)
-            } label: {
+    private var isMonthSessionActive: Bool {
+        if case .month = viewModel.activeSwipeSession { return true }
+        return false
+    }
+
+    private var isOnThisDayActive: Bool {
+        if case .onThisDay = viewModel.activeSwipeSession { return true }
+        return false
+    }
+
+    private func sessionPillButton(
+        title: String,
+        systemImage: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            sessionChipLabel(
+                title: title,
+                systemImage: systemImage,
+                trailingChevron: false,
+                isSelected: isSelected
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func sessionChipLabel(
+        title: String,
+        systemImage: String,
+        trailingChevron: Bool,
+        isSelected: Bool
+    ) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: systemImage)
+                .font(.caption.bold())
+            Text(title)
+                .font(.caption.bold())
+                .lineLimit(1)
+            if trailingChevron {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+            }
+        }
+        .foregroundStyle(isSelected ? Color.white : Color.primary)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(
+            Capsule()
+                .fill(isSelected ? Color.blue : Color(UIColor.secondarySystemGroupedBackground))
+        )
+    }
+
+    private var sessionProgressRow: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Text("\(reviewedInSession) / \(totalInSession)")
+                    .font(.footnote.bold().monospacedDigit())
+                    .foregroundStyle(.primary)
+
+                Text("•")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+
+                Text("\(viewModel.formattedSelectedSize) siap dihapus")
+                    .font(.footnote.bold().monospacedDigit())
+                    .foregroundStyle(viewModel.selectedCount > 0 ? Color.red : Color.secondary)
+
+                Spacer()
+            }
+
+            ProgressView(value: progressFraction, total: 1.0)
+                .tint(.blue)
+        }
+        .padding(.horizontal, 20)
+    }
+
+    // MARK: - Bottom 3-Button Dock & Review Basket
+
+    private func bottomControlsDock(for item: MediaItem) -> some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 34) {
+                Button {
+                    performSwipeCommit(for: item, markForDeletion: true)
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: "trash.fill")
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 58, height: 58)
+                            .background(Circle().fill(Color.red))
+                            .shadow(color: Color.red.opacity(0.24), radius: 8, x: 0, y: 4)
+
+                        Text("Hapus")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Masukkan Keranjang Hapus")
+
+                Button {
+                    performUndo()
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(viewModel.swipeCanUndo ? Color.primary : Color(UIColor.tertiaryLabel))
+                            .frame(width: 46, height: 46)
+                            .background(
+                                Circle()
+                                    .fill(Color(UIColor.secondarySystemGroupedBackground))
+                            )
+
+                        Text("Urungkan")
+                            .font(.caption2.bold())
+                            .foregroundStyle(viewModel.swipeCanUndo ? Color.secondary : Color(UIColor.tertiaryLabel))
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(!viewModel.swipeCanUndo)
+                .accessibilityLabel("Urungkan Geseran Terakhir")
+
+                Button {
+                    performSwipeCommit(for: item, markForDeletion: false)
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 58, height: 58)
+                            .background(Circle().fill(Color.green))
+                            .shadow(color: Color.green.opacity(0.24), radius: 8, x: 0, y: 4)
+
+                        Text("Simpan")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Simpan Item")
+            }
+
+            if viewModel.selectedCount > 0 {
+                reviewBasketButton
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 16)
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: viewModel.selectedCount > 0)
+    }
+
+    private var reviewBasketButton: some View {
+        Button {
+            isShowingReviewSheet = true
+        } label: {
+            HStack(spacing: 8) {
                 Image(systemName: "trash.circle.fill")
-                    .font(.system(size: 54))
-                    .foregroundStyle(.red)
+                    .font(.body.bold())
+                Text("Tinjau Keranjang (\(viewModel.selectedCount) • \(viewModel.formattedSelectedSize))")
+                    .font(.subheadline.bold().monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Tandai Untuk Dihapus")
-
-            Button {
-                previewingItem = item
-            } label: {
-                Image(systemName: "eye.circle.fill")
-                    .font(.system(size: 38))
-                    .foregroundStyle(.blue)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Pratinjau Penuh")
-
-            Button {
-                commitSwipe(for: item, markForDeletion: false)
-            } label: {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 54))
-                    .foregroundStyle(.green)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Simpan Item")
+            .foregroundStyle(.white)
+            .frame(maxWidth: 420)
+            .padding(.vertical, 12)
+            .padding(.horizontal, 18)
+            .background(Capsule().fill(Color.red))
         }
+        .buttonStyle(.plain)
     }
 
-    private var emptyOrCompletedState: some View {
+    // MARK: - Completion & Empty States
+
+    private var completionSummaryView: some View {
+        let queued = viewModel.swipeSessionQueuedStats
+        let queuedSizeText = MediaSizeFormatter.string(fromByteCount: queued.bytes)
+        let nextMonth = viewModel.nextHeaviestUnfinishedMonth
+
+        return ScrollView {
+            VStack(spacing: 20) {
+                VStack(spacing: 10) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.system(size: 56))
+                        .foregroundStyle(.green)
+
+                    Text("Sesi Selesai!")
+                        .font(.title2.bold())
+                        .foregroundStyle(.primary)
+
+                    Text("Semua \(totalInSession) item pada \(viewModel.activeSwipeSession.title) sudah selesai ditinjau.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.top, 20)
+
+                VStack(spacing: 0) {
+                    summaryMetricRow(
+                        icon: "checkmark.circle",
+                        iconColor: .blue,
+                        title: "Item Ditinjau",
+                        value: "\(totalInSession) item"
+                    )
+
+                    Divider().padding(.leading, 44)
+
+                    summaryMetricRow(
+                        icon: "trash",
+                        iconColor: .red,
+                        title: "Siap Dihapus (Sesi Ini)",
+                        value: queued.count > 0 ? "\(queued.count) item • \(queuedSizeText)" : "0 item"
+                    )
+
+                    if viewModel.swipeSessionFreedBytes > 0 {
+                        Divider().padding(.leading, 44)
+
+                        summaryMetricRow(
+                            icon: "sparkles",
+                            iconColor: .green,
+                            title: "Sudah Dihapus Sesi Ini",
+                            value: viewModel.formattedSwipeSessionFreedSize
+                        )
+                    }
+                }
+                .background(Color(UIColor.secondarySystemGroupedBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                VStack(spacing: 10) {
+                    if viewModel.selectedCount > 0 {
+                        reviewBasketButton
+                    }
+
+                    if let nextMonth = nextMonth {
+                        Button {
+                            viewModel.openSwipeForMonth(nextMonth)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text("Lanjut ke \(nextMonth.title) • \(nextMonth.formattedSize)")
+                                    .font(.subheadline.bold().monospacedDigit())
+                                Image(systemName: "arrow.right")
+                                    .font(.caption.bold())
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: 420)
+                            .padding(.vertical, 12)
+                            .padding(.horizontal, 18)
+                            .background(Capsule().fill(Color.blue))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    HStack(spacing: 20) {
+                        if viewModel.swipeCanUndo {
+                            Button("Urungkan Terakhir") {
+                                performUndo()
+                            }
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.secondary)
+                        }
+
+                        Button("Tinjau Ulang Sesi Ini") {
+                            viewModel.resetActiveSwipeSession()
+                        }
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.blue)
+                    }
+                    .padding(.top, 4)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 500)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func summaryMetricRow(
+        icon: String,
+        iconColor: Color,
+        title: String,
+        value: String
+    ) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.subheadline.bold())
+                .foregroundStyle(iconColor)
+                .frame(width: 24)
+
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+
+            Spacer()
+
+            Text(value)
+                .font(.subheadline.bold().monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+    }
+
+    private var emptyCategoryStateView: some View {
         VStack(spacing: 14) {
             Spacer()
 
-            Image(systemName: viewModel.items.isEmpty ? "rectangle.stack" : "checkmark.seal.fill")
+            Image(systemName: emptyStateIcon)
                 .font(.system(size: 46))
-                .foregroundStyle(viewModel.items.isEmpty ? Color.secondary : Color.green)
+                .foregroundStyle(.secondary)
 
-            Text(viewModel.items.isEmpty ? "Belum Ada Media" : "Semua Item Sudah Ditinjau")
+            Text(emptyStateTitle)
                 .font(.title3.bold())
                 .foregroundStyle(.primary)
 
-            Text(
-                viewModel.items.isEmpty
-                    ? "Pindai galeri terlebih dahulu untuk mulai meninjau file satu per satu."
-                    : "Buka tombol Tinjau di bawah untuk menghapus item yang sudah Anda tandai."
-            )
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 36)
+            Text(emptyStateSubtitle)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 34)
 
-            if !viewModel.items.isEmpty && !triagedIDs.isEmpty {
-                Button("Mulai Tinjau Lagi") {
-                    resetDeck()
+            if !viewModel.items.isEmpty && viewModel.activeSwipeSession != .allMedia {
+                Button("Buka Semua Media") {
+                    viewModel.selectSwipeSession(.allMedia)
                 }
                 .font(.subheadline.bold())
                 .foregroundStyle(.white)
@@ -279,57 +531,98 @@ struct SwipeTriageView: View {
                 .padding(.top, 4)
             }
 
+            if viewModel.selectedCount > 0 {
+                reviewBasketButton
+                    .padding(.top, 6)
+            }
+
             Spacer()
         }
         .frame(maxWidth: .infinity)
     }
 
+    private var emptyStateIcon: String {
+        viewModel.items.isEmpty ? "rectangle.stack" : viewModel.activeSwipeSession.systemImageName
+    }
+
+    private var emptyStateTitle: String {
+        if viewModel.items.isEmpty {
+            return "Belum Ada Media"
+        }
+        switch viewModel.activeSwipeSession {
+        case .biggestVideos:
+            return "Tidak Ada Video > 50 MB"
+        case .screenshots:
+            return "Tidak Ada Screenshot"
+        case .onThisDay:
+            return "Belum Ada Memori Hari Ini"
+        case .month(let summary):
+            return "Tidak Ada Media di \(summary.title)"
+        case .allMedia:
+            return "Galeri Kosong"
+        }
+    }
+
+    private var emptyStateSubtitle: String {
+        if viewModel.items.isEmpty {
+            return "Pindai galeri terlebih dahulu untuk mulai meninjau foto dan video."
+        }
+        return "Pilih kategori lain di atas untuk mulai membersihkan ruang penyimpanan."
+    }
+
     // MARK: - Actions
 
-    private func cardDragGesture(for item: MediaItem) -> some Gesture {
-        DragGesture()
-            .onChanged { value in
-                dragOffset = value.translation
-            }
-            .onEnded { value in
-                if value.translation.width <= -swipeThreshold {
-                    commitSwipe(for: item, markForDeletion: true)
-                } else if value.translation.width >= swipeThreshold {
-                    commitSwipe(for: item, markForDeletion: false)
-                } else {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8)) {
-                        dragOffset = .zero
-                    }
-                }
-            }
-    }
+    private func performSwipeCommit(for item: MediaItem, markForDeletion: Bool) {
+        clearOutgoingTask?.cancel()
+        videoController.releasePlayer()
 
-    private func commitSwipe(for item: MediaItem, markForDeletion: Bool) {
-        Haptics.selectionChanged()
-        viewModel.setSelection(markForDeletion, for: item)
-
-        let animation: Animation? = reduceMotion ? nil : .easeOut(duration: 0.2)
-        withAnimation(animation) {
-            triagedIDs.insert(item.id)
-            history.append((id: item.id, markedForDeletion: markForDeletion))
+        if reduceMotion {
             dragOffset = .zero
+            outgoingCard = nil
+            viewModel.commitSwipeDecision(for: item, markForDeletion: markForDeletion)
+            return
         }
-    }
 
-    private func undoLastSwipe() {
-        guard let last = history.popLast() else { return }
-        Haptics.selectionChanged()
-        triagedIDs.remove(last.id)
-        if last.markedForDeletion, let item = viewModel.items.first(where: { $0.id == last.id }) {
-            viewModel.setSelection(false, for: item)
-        }
-    }
-
-    private func resetDeck() {
-        Haptics.selectionChanged()
-        triagedIDs.removeAll()
-        history.removeAll()
+        let releaseOffset = dragOffset
         dragOffset = .zero
+        outgoingCard = OutgoingSwipeCard(
+            item: item,
+            markForDeletion: markForDeletion,
+            offset: releaseOffset,
+            opacity: 1.0
+        )
+
+        withAnimation(.interpolatingSpring(stiffness: 290, damping: 25)) {
+            viewModel.commitSwipeDecision(for: item, markForDeletion: markForDeletion)
+        }
+
+        DispatchQueue.main.async {
+            withAnimation(.interpolatingSpring(stiffness: 240, damping: 24)) {
+                outgoingCard?.offset = CGSize(
+                    width: markForDeletion ? -480 : 480,
+                    height: releaseOffset.height + 16
+                )
+                outgoingCard?.opacity = 0.0
+            }
+        }
+
+        clearOutgoingTask = Task {
+            try? await Task.sleep(nanoseconds: 280_000_000)
+            guard !Task.isCancelled else { return }
+            outgoingCard = nil
+        }
+    }
+
+    private func performUndo() {
+        clearOutgoingTask?.cancel()
+        outgoingCard = nil
+        videoController.releasePlayer()
+
+        let spring: Animation? = reduceMotion ? nil : .interpolatingSpring(stiffness: 300, damping: 25)
+        withAnimation(spring) {
+            dragOffset = .zero
+            viewModel.undoLastSwipeDecision()
+        }
     }
 }
 

@@ -90,6 +90,7 @@ struct DeletionToastView: View {
 /// so persistent multi-selection works seamlessly inside every tab.
 struct SelectionChromeModifier: ViewModifier {
     @ObservedObject var viewModel: GalleryViewModel
+    let showsFloatingBar: Bool
     @State private var isShowingReviewSheet = false
 
     func body(content: Content) -> some View {
@@ -109,7 +110,7 @@ struct SelectionChromeModifier: ViewModifier {
                 .zIndex(2)
             }
 
-            if viewModel.selectedCount > 0 {
+            if showsFloatingBar && viewModel.selectedCount > 0 {
                 VStack {
                     Spacer()
                     FloatingSelectionBarView(
@@ -146,7 +147,10 @@ struct SelectionChromeModifier: ViewModifier {
 }
 
 extension View {
-    func selectionFloatingChrome(viewModel: GalleryViewModel) -> some View {
-        modifier(SelectionChromeModifier(viewModel: viewModel))
+    func selectionFloatingChrome(
+        viewModel: GalleryViewModel,
+        showsFloatingBar: Bool = true
+    ) -> some View {
+        modifier(SelectionChromeModifier(viewModel: viewModel, showsFloatingBar: showsFloatingBar))
     }
 }

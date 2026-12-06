@@ -97,18 +97,32 @@ struct SummaryCockpitView: View {
 
     private var quickCleanupSection: some View {
         Section {
-            Button(action: viewModel.openBigVideosInExplorer) {
-                QuickCleanupRowView(
-                    iconName: "video.fill",
-                    iconColor: .blue,
-                    title: "Video Terbesar",
-                    subtitle: "Video di atas 50 MB",
-                    trailingPrimary: viewModel.quickCleanupStats.formattedBigVideoSize,
-                    trailingSecondary: "\(viewModel.quickCleanupStats.bigVideoCount) item",
-                    isPlaceholder: false
-                )
+            HStack(spacing: 10) {
+                Button(action: viewModel.openBigVideosInExplorer) {
+                    QuickCleanupRowView(
+                        iconName: "video.fill",
+                        iconColor: .blue,
+                        title: "Video Terbesar",
+                        subtitle: "Video di atas 50 MB",
+                        trailingPrimary: viewModel.quickCleanupStats.formattedBigVideoSize,
+                        trailingSecondary: "\(viewModel.quickCleanupStats.bigVideoCount) item",
+                        isPlaceholder: false
+                    )
+                }
+                .buttonStyle(.plain)
+
+                if viewModel.quickCleanupStats.bigVideoCount > 0 {
+                    SwipeLaunchPillButton(action: viewModel.openSwipeForBigVideos)
+                }
             }
-            .buttonStyle(.plain)
+            .contextMenu {
+                Button(action: viewModel.openSwipeForBigVideos) {
+                    Label("Mulai Swipe", systemImage: "rectangle.stack.fill")
+                }
+                Button(action: viewModel.openBigVideosInExplorer) {
+                    Label("Lihat di Jelajah", systemImage: "photo.on.rectangle.angled")
+                }
+            }
 
             Button {
                 comingSoonTitle = "Foto Mirip & Buram"
@@ -126,18 +140,32 @@ struct SummaryCockpitView: View {
             }
             .buttonStyle(.plain)
 
-            Button(action: viewModel.openScreenshotsAndRecordingsInExplorer) {
-                QuickCleanupRowView(
-                    iconName: "camera.viewfinder",
-                    iconColor: .orange,
-                    title: "Screenshot & Rekam Layar",
-                    subtitle: "Tangkapan & rekaman layar",
-                    trailingPrimary: viewModel.quickCleanupStats.formattedScreenshotAndRecordingSize,
-                    trailingSecondary: "\(viewModel.quickCleanupStats.screenshotAndRecordingCount) item",
-                    isPlaceholder: false
-                )
+            HStack(spacing: 10) {
+                Button(action: viewModel.openScreenshotsAndRecordingsInExplorer) {
+                    QuickCleanupRowView(
+                        iconName: "camera.viewfinder",
+                        iconColor: .orange,
+                        title: "Screenshot & Rekam Layar",
+                        subtitle: "Tangkapan & rekaman layar",
+                        trailingPrimary: viewModel.quickCleanupStats.formattedScreenshotAndRecordingSize,
+                        trailingSecondary: "\(viewModel.quickCleanupStats.screenshotAndRecordingCount) item",
+                        isPlaceholder: false
+                    )
+                }
+                .buttonStyle(.plain)
+
+                if viewModel.quickCleanupStats.screenshotAndRecordingCount > 0 {
+                    SwipeLaunchPillButton(action: viewModel.openSwipeForScreenshots)
+                }
             }
-            .buttonStyle(.plain)
+            .contextMenu {
+                Button(action: viewModel.openSwipeForScreenshots) {
+                    Label("Mulai Swipe", systemImage: "rectangle.stack.fill")
+                }
+                Button(action: viewModel.openScreenshotsAndRecordingsInExplorer) {
+                    Label("Lihat di Jelajah", systemImage: "photo.on.rectangle.angled")
+                }
+            }
 
             Button {
                 comingSoonTitle = "Kompres Video Hemat Ruang"
@@ -162,41 +190,36 @@ struct SummaryCockpitView: View {
     private var heaviestMonthsSection: some View {
         Section {
             ForEach(viewModel.topHeaviestMonths) { month in
-                Button {
-                    viewModel.openMonthInExplorer(month)
-                } label: {
-                    HStack(spacing: 12) {
-                        SettingsIconBadge(systemImage: "calendar", color: .red)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(month.title)
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                            Text("\(month.itemCount) item")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Spacer()
-
-                        Text(month.formattedSize)
-                            .font(.subheadline.bold().monospacedDigit())
-                            .foregroundStyle(.secondary)
-
-                        Image(systemName: "chevron.right")
-                            .font(.caption.bold())
-                            .foregroundStyle(Color(UIColor.tertiaryLabel))
-                            .accessibilityHidden(true)
+                SummaryMonthRowView(
+                    month: month,
+                    onOpenExplorer: {
+                        viewModel.openMonthInExplorer(month)
+                    },
+                    onLaunchSwipe: {
+                        viewModel.openSwipeForMonth(month)
                     }
-                    .padding(.vertical, 2)
-                    .contentShape(Rectangle())
+                )
+            }
+
+            if viewModel.allMonthsBySize.count > viewModel.topHeaviestMonths.count {
+                NavigationLink {
+                    AllMonthsListView(viewModel: viewModel)
+                } label: {
+                    HStack {
+                        Text("Semua Bulan")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.blue)
+                        Spacer()
+                        Text("\(viewModel.allMonthsBySize.count) bulan")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                .buttonStyle(.plain)
             }
         } header: {
             Text("Berdasarkan Bulan")
         } footer: {
-            Text("3 bulan dengan penggunaan ruang galeri terbesar. Ketuk untuk meninjau file di bulan tersebut.")
+            Text("Ketuk bulan untuk melihat di Jelajah, atau ketuk Swipe untuk memilah satu per satu.")
         }
     }
 }
@@ -368,6 +391,97 @@ private struct QuickCleanupRowView: View {
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
+    }
+}
+
+private struct SummaryMonthRowView: View {
+    let month: MonthStorageSummary
+    let onOpenExplorer: () -> Void
+    let onLaunchSwipe: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: onOpenExplorer) {
+                HStack(spacing: 12) {
+                    SettingsIconBadge(systemImage: "calendar", color: .red)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(month.title)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                        Text("\(month.itemCount) item")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer()
+
+                    Text(month.formattedSize)
+                        .font(.subheadline.bold().monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            SwipeLaunchPillButton(action: onLaunchSwipe)
+        }
+        .contextMenu {
+            Button(action: onLaunchSwipe) {
+                Label("Mulai Swipe", systemImage: "rectangle.stack.fill")
+            }
+            Button(action: onOpenExplorer) {
+                Label("Lihat di Jelajah", systemImage: "photo.on.rectangle.angled")
+            }
+        }
+    }
+}
+
+private struct AllMonthsListView: View {
+    @ObservedObject var viewModel: GalleryViewModel
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(viewModel.allMonthsBySize) { month in
+                    SummaryMonthRowView(
+                        month: month,
+                        onOpenExplorer: {
+                            viewModel.openMonthInExplorer(month)
+                        },
+                        onLaunchSwipe: {
+                            viewModel.openSwipeForMonth(month)
+                        }
+                    )
+                }
+            } footer: {
+                Text("Diurutkan dari bulan dengan penggunaan penyimpanan terbesar.")
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("Semua Bulan")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct SwipeLaunchPillButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text("Swipe")
+                .font(.caption.bold())
+                .foregroundStyle(.blue)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule()
+                        .fill(Color.blue.opacity(0.12))
+                )
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Mulai Swipe")
     }
 }
 

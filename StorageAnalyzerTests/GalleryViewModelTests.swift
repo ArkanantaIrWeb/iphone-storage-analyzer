@@ -7,14 +7,17 @@ import XCTest
 @MainActor
 final class GalleryViewModelTests: XCTestCase {
     private let lifetimeFreedDefaultsKey = "lifetimeSpaceFreedBytes"
+    private let swipeReviewedDefaultsKey = "swipeReviewedItemIDsBySession_v1"
 
     override func setUp() async throws {
         try await super.setUp()
         UserDefaults.standard.removeObject(forKey: lifetimeFreedDefaultsKey)
+        UserDefaults.standard.removeObject(forKey: swipeReviewedDefaultsKey)
     }
 
     override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: lifetimeFreedDefaultsKey)
+        UserDefaults.standard.removeObject(forKey: swipeReviewedDefaultsKey)
         try await super.tearDown()
     }
 
@@ -462,6 +465,104 @@ final class GalleryViewModelTests: XCTestCase {
 
         XCTAssertTrue(viewModel.setSelection(false, for: item1))
         XCTAssertFalse(viewModel.isSelected(item1))
+    }
+
+    func testSwipeSessionFilteringAndOnThisDay() {
+        let calendar = Calendar(identifier: .gregorian)
+        let ref2026 = calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 12))!
+        let past2024 = calendar.date(from: DateComponents(year: 2024, month: 6, day: 15, hour: 9))!
+        let nov2026 = calendar.date(from: DateComponents(year: 2026, month: 11, day: 20, hour: 14))!
+
+        let bigVid = MediaItem(id: "bv", kind: .video, fileSize: 120_000_000, isLocallyAvailable: true, creationDate: nov2026)
+        let smallVid = MediaItem(id: "sv", kind: .video, fileSize: 10_000_000, isLocallyAvailable: true, creationDate: ref2026)
+        let shot = MediaItem(id: "sc", kind: .screenshot, fileSize: 3_000_000, isLocallyAvailable: true, creationDate: past2024)
+        let rec = MediaItem(id: "sr", kind: .screenRecording, fileSize: 25_000_000, isLocallyAvailable: true, creationDate: ref2026)
+        let photoTodayCurrentYear = MediaItem(id: "pnow", kind: .photo, fileSize: 4_000_000, isLocallyAvailable: true, creationDate: ref2026)
+        let all = [bigVid, smallVid, shot, rec, photoTodayCurrentYear]
+
+        XCTAssertEqual(SwipeSessionFilter.biggestVideos.matchingItems(from: all).map(\.id), ["bv"])
+        XCTAssertEqual(SwipeSessionFilter.screenshots.matchingItems(from: all).map(\.id), ["sr", "sc"])
+        XCTAssertEqual(SwipeSessionFilter.allMedia.matchingItems(from: all).map(\.id), ["bv", "sr", "sv", "pnow", "sc"])
+
+        let onThisDayFilter = SwipeSessionFilter.onThisDay(referenceDate: ref2026, calendar: calendar)
+        // Must match same month+day from prior years only (excludes 2026 items)
+        XCTAssertEqual(
+            onThisDayFilter.matchingItems(from: all, referenceYear: 2026, calendar: calendar).map(\.id),
+            ["sc"]
+        )
+    }
+
+    func testSwipeTriageSyncsBasketUndoPersistenceAndNextMonth() async {
+        let calendar = Calendar(identifier: .gregorian)
+        let nov10 = calendar.date(from: DateComponents(year: 2026, month: 11, day: 10, hour: 12))!
+        let dec5 = calendar.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 12))!
+
+        let novVid = MediaItem(id: "nv", kind: .video, fileSize: 200_000_000, isLocallyAvailable: true, creationDate: nov10)
+        let novPhoto = MediaItem(id: "np", kind: .photo, fileSize: 5_000_000, isLocallyAvailable: true, creationDate: nov10)
+        let decShot = MediaItem(id: "ds", kind: .screenshot, fileSize: 80_000_000, isLocallyAvailable: true, creationDate: dec5)
+
+        let mockService = MockPhotoLibraryService(initialState: .authorized)
+        mockService.snapshotsToEmit = [
+            LibraryScanSnapshot(
+                items: [novVid, novPhoto, decShot],
+                scannedCount: 3,
+                totalCount: 3,
+                totalBytes: 285_000_000,
+                localBytes: 285_000_000,
+                isCompleted: true
+            )
+        ]
+
+        let viewModel = GalleryViewModel(
+            photoService: mockService,
+            thumbnailLoader: MockThumbnailCache()
+        )
+        viewModel.startScan()
+        try? await Task.sleep(nanoseconds: 150_000_000)
+
+        XCTAssertEqual(viewModel.allMonthsBySize.count, 2)
+        let heaviestMonth = viewModel.allMonthsBySize[0]
+        let secondMonth = viewModel.allMonthsBySize[1]
+
+        // Launch heaviest month directly from Tab 1 helper
+        viewModel.openSwipeForMonth(heaviestMonth)
+        XCTAssertEqual(viewModel.selectedTab, .swipe)
+        XCTAssertEqual(viewModel.swipeRemainingItems.map(\.id), ["nv", "np"])
+        XCTAssertEqual(viewModel.nextHeaviestUnfinishedMonth?.id, secondMonth.id)
+
+        // Swipe left (mark for deletion) & right (keep)
+        viewModel.commitSwipeDecision(for: novVid, markForDeletion: true)
+        XCTAssertTrue(viewModel.isSelected(novVid))
+        XCTAssertEqual(viewModel.swipeReviewedCountInSession, 1)
+        XCTAssertEqual(viewModel.swipeRemainingItems.map(\.id), ["np"])
+
+        // Multi-step Undo restores card & removes from Review Basket
+        viewModel.undoLastSwipeDecision()
+        XCTAssertFalse(viewModel.isSelected(novVid))
+        XCTAssertEqual(viewModel.swipeRemainingItems.map(\.id), ["nv", "np"])
+
+        // Swipe both to finish session, check completion queued stats & persistence across instances
+        viewModel.commitSwipeDecision(for: novVid, markForDeletion: true)
+        viewModel.commitSwipeDecision(for: novPhoto, markForDeletion: false)
+        XCTAssertTrue(viewModel.swipeRemainingItems.isEmpty)
+        XCTAssertEqual(viewModel.swipeSessionQueuedStats.count, 1)
+        XCTAssertEqual(viewModel.swipeSessionQueuedStats.bytes, 200_000_000)
+
+        // Reloading into a fresh ViewModel should resume progress from UserDefaults
+        let resumedVM = GalleryViewModel(
+            photoService: mockService,
+            thumbnailLoader: MockThumbnailCache()
+        )
+        resumedVM.startScan()
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        resumedVM.openSwipeForMonth(heaviestMonth)
+        XCTAssertTrue(resumedVM.swipeRemainingItems.isEmpty)
+        XCTAssertEqual(resumedVM.nextHeaviestUnfinishedMonth?.id, secondMonth.id)
+
+        // Deleting basket updates session freed bytes
+        let deleted = await viewModel.deleteSelectedItems()
+        XCTAssertTrue(deleted)
+        XCTAssertEqual(viewModel.swipeSessionFreedBytes, 200_000_000)
     }
 }
 
