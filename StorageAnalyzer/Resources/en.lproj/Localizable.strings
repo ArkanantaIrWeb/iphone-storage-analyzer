@@ -336,9 +336,9 @@
 "about.a11y.open" = "About, Privacy, and Settings";
 
 "share.card.badge" = "100% free & offline";
-"share.card.headline" = "Just freed %@ on my iPhone — 100% free & offline";
+"share.card.headline" = "Just freed %@ on my iPhone — 100%% free & offline";
 "share.card.footer" = "Storage Analyzer · No Ads · On-Device Privacy";
-"share.text" = "Just freed %@ on my iPhone with Storage Analyzer — 100% free, ad-free, and processed offline on-device!";
+"share.text" = "Just freed %@ on my iPhone with Storage Analyzer — 100%% free, ad-free, and processed offline on-device!";
 
 // MARK: - Accessibility
 "a11y.storage_bar_label" = "Gallery storage breakdown";

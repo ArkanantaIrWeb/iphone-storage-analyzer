@@ -336,9 +336,9 @@
 "about.a11y.open" = "Tentang, Privasi, dan Pengaturan";
 
 "share.card.badge" = "100% gratis & offline";
-"share.card.headline" = "Baru saja melegakan %@ di iPhone — 100% gratis & offline";
+"share.card.headline" = "Baru saja melegakan %@ di iPhone — 100%% gratis & offline";
 "share.card.footer" = "Storage Analyzer · Tanpa Iklan · Privasi Lokal";
-"share.text" = "Baru saja melegakan %@ di iPhone pakai Storage Analyzer — 100% gratis, tanpa iklan, & diproses lokal di iPhone!";
+"share.text" = "Baru saja melegakan %@ di iPhone pakai Storage Analyzer — 100%% gratis, tanpa iklan, & diproses lokal di iPhone!";
 
 // MARK: - Accessibility
 "a11y.storage_bar_label" = "Rincian penggunaan ruang galeri";

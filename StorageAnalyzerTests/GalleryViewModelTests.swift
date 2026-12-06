@@ -84,11 +84,11 @@ final class GalleryViewModelTests: XCTestCase {
         viewModel.setSortOrder(.smallestFirst)
         XCTAssertEqual(viewModel.filteredItems.map(\.id), ["lp1", "v1"])
 
-        // Date range filtering
+        // Date range filtering: p1 & lp1 share dec5 creationDate, so tie-breaker sorts largestFirst (lp1 > p1)
         viewModel.setSizeFilter(.all)
         viewModel.applyDateRange(DateRangeFilter(startDate: dec1, endDate: dec5))
         viewModel.setSortOrder(.newestFirst)
-        XCTAssertEqual(viewModel.filteredItems.map(\.id), ["p1", "lp1", "v1"])
+        XCTAssertEqual(viewModel.filteredItems.map(\.id), ["lp1", "p1", "v1"])
     }
 
     func testTimeGroupingAndSectionSelectAll() async {
@@ -699,7 +699,7 @@ final class GalleryViewModelTests: XCTestCase {
             blurryIDs: ["blur"]
         )
         cache.saveSnapshot(snap)
-        Thread.sleep(forTimeInterval: 0.15)
+        try await Task.sleep(nanoseconds: 150_000_000)
         XCTAssertEqual(cache.loadSnapshot(), snap)
 
         // End-to-end ViewModel integration with sensitivity toggle & Best Shot swap
@@ -856,7 +856,9 @@ final class GalleryViewModelTests: XCTestCase {
         // Verify core localized strings resolve from Localizable.strings rather than returning raw keys
         XCTAssertNotEqual(L10n.tr("tab.summary"), "tab.summary")
         XCTAssertNotEqual(L10n.tr("about.promise.headline"), "about.promise.headline")
-        XCTAssertNotEqual(L10n.tr("share.card.headline"), "share.card.headline")
+        let formattedShareHeadline = L10n.format("share.card.headline", "4.6 GB")
+        XCTAssertTrue(formattedShareHeadline.contains("4.6 GB"))
+        XCTAssertTrue(formattedShareHeadline.contains("100%"))
 
         let rendered = CleanupShareCardRenderer.renderSummaryCard(formattedFreedSize: "4.6 GB")
         XCTAssertNotNil(rendered.cgImage)
