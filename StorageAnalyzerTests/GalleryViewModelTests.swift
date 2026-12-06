@@ -922,12 +922,11 @@ final class GalleryViewModelTests: XCTestCase {
         ]
 
         let mockCompressor = MockVideoCompressionService()
-        mockCompressor.compressedResultToReturn = VideoCompressionResult(
-            originalItem: vid,
-            compressedItem: MediaItem(id: "v1-comp", kind: .video, fileSize: 30_000_000, isLocallyAvailable: true),
-            preset: .balanced1080p,
-            originalBytes: 90_000_000,
-            compressedBytes: 30_000_000
+        mockCompressor.compressedOutputToReturn = MediaItem(
+            id: "v1-comp",
+            kind: .video,
+            fileSize: 30_000_000,
+            isLocallyAvailable: true
         )
 
         let viewModel = GalleryViewModel(
