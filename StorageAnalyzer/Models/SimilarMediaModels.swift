@@ -372,7 +372,7 @@ struct CachedSimilarSnapshot: Codable, Equatable {
     let blurryIDs: [String]
 }
 
-final class SimilarAnalysisCache {
+final class SimilarAnalysisCache: @unchecked Sendable {
     static let currentVersion = 1
 
     private let cacheURL: URL?

@@ -70,7 +70,6 @@ enum ImageSharpnessEvaluator {
             }
         }
 
-        guard totalInterior > 0 else { return 0 }
         let countDouble = Double(totalInterior)
         let mean = Double(sumL) / countDouble
         let variance = max(0, (Double(sumL2) / countDouble) - (mean * mean))
