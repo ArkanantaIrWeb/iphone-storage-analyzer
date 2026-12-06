@@ -884,13 +884,13 @@ final class GalleryViewModelTests: XCTestCase {
         )
 
         // Verify live in-app Indonesian / English switching (including cached date formatting)
-        let sampleDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let augustDate = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2023, month: 8, day: 15, hour: 12))!
         viewModel.appLanguage = .indonesian
         XCTAssertEqual(L10n.tr("tab.summary"), "Ringkasan")
-        let idDate = L10n.formatDateTemplate(sampleDate, template: "MMMM yyyy")
+        let idDate = L10n.formatDateTemplate(augustDate, template: "MMMM yyyy")
         viewModel.appLanguage = .english
         XCTAssertEqual(L10n.tr("tab.summary"), "Summary")
-        let enDate = L10n.formatDateTemplate(sampleDate, template: "MMMM yyyy")
+        let enDate = L10n.formatDateTemplate(augustDate, template: "MMMM yyyy")
         XCTAssertNotEqual(idDate, enDate)
         viewModel.appLanguage = .system
 
