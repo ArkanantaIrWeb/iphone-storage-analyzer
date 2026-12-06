@@ -953,7 +953,7 @@ final class GalleryViewModel: ObservableObject {
     }
 }
 
-private enum Haptics {
+enum Haptics {
     @MainActor
     static func selectionChanged() {
         let generator = UISelectionFeedbackGenerator()

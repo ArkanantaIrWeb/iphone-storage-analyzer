@@ -455,11 +455,11 @@ private struct ExplorerScanStatusStrip: View {
                 HStack(spacing: 10) {
                     ProgressView(
                         value: Double(scanProgress.scannedCount),
-                        total: Double(max(scanProgress.totalAssetCount, 1))
+                        total: Double(max(scanProgress.totalCount, 1))
                     )
                     .tint(.blue)
 
-                    Text("\(scanProgress.scannedCount)/\(scanProgress.totalAssetCount)")
+                    Text("\(scanProgress.scannedCount)/\(scanProgress.totalCount)")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
 
