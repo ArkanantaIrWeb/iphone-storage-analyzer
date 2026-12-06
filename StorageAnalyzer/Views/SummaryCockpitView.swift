@@ -266,13 +266,17 @@ private struct SummaryHeroContentView: View {
                             .foregroundStyle(.secondary)
 
                         if isDeltaSyncRunning {
-                            HStack(spacing: 4) {
-                                ProgressView()
-                                    .scaleEffect(0.65)
-                                Text(L10n.tr("scan.syncing"))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                            Button(action: onCancelScan) {
+                                HStack(spacing: 4) {
+                                    ProgressView()
+                                        .scaleEffect(0.65)
+                                    Text(L10n.tr("scan.syncing"))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(L10n.tr("scan.stop"))
                         }
                     }
 

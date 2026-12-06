@@ -25,6 +25,7 @@ protocol PhotoLibraryServicing: AnyObject {
     func scanLibrary(ignoreCache: Bool) -> AsyncThrowingStream<LibraryScanSnapshot, Error>
     func observeLibraryChanges() -> AsyncStream<Void>
     func deleteAssets(_ assets: [PHAsset]) async throws
+    func upsertCachedItem(_ item: MediaItem)
     func clearCache()
     @MainActor func presentLimitedLibraryPicker()
 }
@@ -33,6 +34,8 @@ extension PhotoLibraryServicing {
     func scanLibrary() -> AsyncThrowingStream<LibraryScanSnapshot, Error> {
         scanLibrary(ignoreCache: false)
     }
+
+    func upsertCachedItem(_ item: MediaItem) {}
 
     func resolveAssets(for localIdentifiers: [String]) -> [String: PHAsset] {
         var resolved: [String: PHAsset] = [:]
@@ -60,6 +63,7 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
     private var isObserverRegistered = false
     private var lastFetchResult: PHFetchResult<PHAsset>?
     private var resolvedAssetCache: [String: PHAsset] = [:]
+    private var selfAuthoredAssetExpirations: [String: CFAbsoluteTime] = [:]
 
     init(photoLibrary: PHPhotoLibrary = .shared()) {
         self.photoLibrary = photoLibrary
@@ -127,26 +131,74 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
         }
 
         let deletedIDs = Set(assets.map(\.localIdentifier))
+        markSelfAuthoredAssetIDs(deletedIDs, ttl: 20)
 
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            photoLibrary.performChanges {
-                PHAssetChangeRequest.deleteAssets(assets as NSFastEnumeration)
-            } completionHandler: { success, error in
-                if let error = error {
-                    continuation.resume(throwing: error)
-                } else if success {
-                    continuation.resume(returning: ())
-                } else {
-                    continuation.resume(throwing: PhotoLibraryError.unauthorized)
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                photoLibrary.performChanges {
+                    PHAssetChangeRequest.deleteAssets(assets as NSFastEnumeration)
+                } completionHandler: { success, error in
+                    if let error = error {
+                        continuation.resume(throwing: error)
+                    } else if success {
+                        continuation.resume(returning: ())
+                    } else {
+                        continuation.resume(throwing: PhotoLibraryError.unauthorized)
+                    }
                 }
             }
+        } catch {
+            clearSelfAuthoredAssetIDs(deletedIDs)
+            throw error
         }
 
         metadataCache.removeRecords(for: deletedIDs)
+        removeResolvedAssets(for: deletedIDs)
+    }
+
+    func upsertCachedItem(_ item: MediaItem) {
+        let nowWall = Date().timeIntervalSince1970
+        let record = CachedMediaRecord(from: item, lastAvailabilityCheckTimestamp: nowWall)
+        metadataCache.upsertRecord(record)
+        markSelfAuthoredAssetIDs([item.id], ttl: 20)
+        if let asset = item.asset {
+            cacheResolvedAsset(asset, for: item.id)
+        }
+    }
+
+    private func markSelfAuthoredAssetIDs(_ ids: Set<String>, ttl: TimeInterval) {
+        guard !ids.isEmpty else { return }
+        let expiry = CFAbsoluteTimeGetCurrent() + ttl
         lock.lock()
-        for id in deletedIDs {
+        for id in ids {
+            selfAuthoredAssetExpirations[id] = expiry
+        }
+        lock.unlock()
+    }
+
+    private func clearSelfAuthoredAssetIDs(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        lock.lock()
+        for id in ids {
+            selfAuthoredAssetExpirations.removeValue(forKey: id)
+        }
+        lock.unlock()
+    }
+
+    private func removeResolvedAssets(for ids: Set<String>) {
+        lock.lock()
+        for id in ids {
             resolvedAssetCache.removeValue(forKey: id)
         }
+        lock.unlock()
+    }
+
+    private func cacheResolvedAsset(_ asset: PHAsset, for id: String) {
+        lock.lock()
+        if resolvedAssetCache.count > 12_000 {
+            resolvedAssetCache.removeAll(keepingCapacity: true)
+        }
+        resolvedAssetCache[id] = asset
         lock.unlock()
     }
 
@@ -276,9 +328,20 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
         let hasStructuralChanges = !details.insertedObjects.isEmpty || !details.removedObjects.isEmpty
         guard hasStructuralChanges else { return }
 
+        let insertedIDs = details.insertedObjects.map(\.localIdentifier)
+        let removedIDs = details.removedObjects.map(\.localIdentifier)
+        let now = CFAbsoluteTimeGetCurrent()
+
         lock.lock()
+        selfAuthoredAssetExpirations = selfAuthoredAssetExpirations.filter { $0.value > now }
+        let allInsertedSelf = insertedIDs.allSatisfy { selfAuthoredAssetExpirations[$0] != nil }
+        let allRemovedSelf = removedIDs.allSatisfy { selfAuthoredAssetExpirations[$0] != nil }
         lastFetchResult = details.fetchResultAfterChanges
         lock.unlock()
+
+        if allInsertedSelf && allRemovedSelf {
+            return
+        }
 
         for continuation in continuations {
             continuation.yield(())
@@ -377,7 +440,7 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
 
         let nowWallTimestamp = Date().timeIntervalSince1970
         let availabilityRefreshInterval: TimeInterval = 43_200 // 12 hours
-        var remainingAvailabilityRefreshBudget = hasCachedBaseline ? 300 : 0
+        var remainingAvailabilityRefreshBudget = hasCachedBaseline ? 40 : 0
 
         let batchSize = 240
         let initialFlushThreshold = 30

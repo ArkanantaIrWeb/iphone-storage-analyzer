@@ -376,17 +376,25 @@ final class GalleryViewModel: ObservableObject {
     private let swipeProgressStore: SwipeProgressStore
     private let taskStore = TaskStore()
     private var hasAppeared = false
-    private var suppressNextObserverRescan = false
+    private var suppressObserverUntil: CFAbsoluteTime = 0
     private var hasPendingExternalChange = false
     private var filterGeneration: UInt64 = 0
     private var swipeGeneration: UInt64 = 0
     private var summaryGeneration: UInt64 = 0
+    private var scanRunGeneration: UInt64 = 0
     private var scanGuardGeneration: UInt64 = 0
     private var compressionGuardGeneration: UInt64 = 0
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var compressionBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var isHydratingCache = false
     private var itemByID: [String: MediaItem] = [:]
+
+    private var shouldSuppressObserverRescan: Bool {
+        compressionState.isCompressing ||
+        isDeletingSelection ||
+        compressionState.isDeletingOriginal ||
+        CFAbsoluteTimeGetCurrent() < suppressObserverUntil
+    }
 
     init(
         photoService: PhotoLibraryServicing,
@@ -588,25 +596,35 @@ final class GalleryViewModel: ObservableObject {
             scanProgressState.statusMessage = L10n.tr("scan.checking")
         }
 
+        scanRunGeneration &+= 1
+        let runID = scanRunGeneration
         let scanGen: UInt64? = runAsBackgroundDelta ? nil : beginScanLifecycleGuards()
 
         let task = Task { [weak self] in
             guard let self = self else { return }
             do {
                 for try await snapshot in self.photoService.scanLibrary(ignoreCache: ignoreCache) {
-                    if Task.isCancelled {
+                    if Task.isCancelled || self.scanRunGeneration != runID {
                         self.endScanLifecycleGuards(forGeneration: scanGen)
                         return
                     }
                     self.applySnapshot(snapshot)
                 }
                 self.endScanLifecycleGuards(forGeneration: scanGen)
+                if self.scanRunGeneration == runID && self.scanProgressState.phase.isScanning {
+                    self.scanProgressState.isBackgroundDeltaSync = false
+                    self.scanProgressState.phase = self.items.isEmpty ? .idle : .completed
+                }
             } catch is CancellationError {
                 self.endScanLifecycleGuards(forGeneration: scanGen)
+                if self.scanRunGeneration == runID && self.scanProgressState.phase.isScanning {
+                    self.scanProgressState.isBackgroundDeltaSync = false
+                    self.scanProgressState.phase = self.items.isEmpty ? .idle : .completed
+                }
                 return
             } catch {
                 self.endScanLifecycleGuards(forGeneration: scanGen)
-                if !Task.isCancelled {
+                if !Task.isCancelled && self.scanRunGeneration == runID {
                     self.scanProgressState.isBackgroundDeltaSync = false
                     self.scanProgressState.phase = .failed(error.localizedDescription)
                 }
@@ -616,6 +634,7 @@ final class GalleryViewModel: ObservableObject {
     }
 
     func cancelScan() {
+        scanRunGeneration &+= 1
         taskStore.cancelScan()
         endScanLifecycleGuards(forGeneration: nil)
         scanProgressState.isBackgroundDeltaSync = false
@@ -930,7 +949,7 @@ final class GalleryViewModel: ObservableObject {
                 }
             }
             do {
-                self.suppressNextObserverRescan = true
+                self.suppressObserverUntil = CFAbsoluteTimeGetCurrent() + 5.0
                 for try await update in self.videoCompressor.compressVideo(
                     item: item,
                     asset: asset,
@@ -941,6 +960,8 @@ final class GalleryViewModel: ObservableObject {
                     self.compressionState.statusMessage = update.statusMessage
 
                     if let finalResult = update.result {
+                        self.suppressObserverUntil = CFAbsoluteTimeGetCurrent() + 5.0
+                        self.photoService.upsertCachedItem(finalResult.compressedItem)
                         self.compressionState.result = finalResult
                         if !self.items.contains(where: { $0.id == finalResult.compressedItem.id }) {
                             self.items.insert(finalResult.compressedItem, at: 0)
@@ -952,16 +973,15 @@ final class GalleryViewModel: ObservableObject {
                     }
 
                     if update.isCompleted {
+                        self.suppressObserverUntil = CFAbsoluteTimeGetCurrent() + 5.0
                         self.compressionState.isCompressing = false
                         Haptics.notifySuccess()
                     }
                 }
                 self.compressionState.isCompressing = false
             } catch is CancellationError {
-                self.suppressNextObserverRescan = false
                 self.compressionState.isCompressing = false
             } catch {
-                self.suppressNextObserverRescan = false
                 self.compressionState.isCompressing = false
                 self.compressionState.errorMessage = error.localizedDescription
             }
@@ -972,7 +992,6 @@ final class GalleryViewModel: ObservableObject {
     func cancelVideoCompression() {
         taskStore.cancelCompressionTask()
         endCompressionLifecycleGuards(forGeneration: nil)
-        suppressNextObserverRescan = false
         compressionState.isCompressing = false
     }
 
@@ -990,17 +1009,25 @@ final class GalleryViewModel: ObservableObject {
         let originalAsset = itemByID[originalID].flatMap { resolveAsset(for: $0) }
             ?? resolveAsset(for: result.originalItem)
 
+        if scanPhase.isScanning {
+            cancelScan()
+        }
+        hasPendingExternalChange = false
+        taskStore.cancelDebouncedRescan()
+
         compressionState.isDeletingOriginal = true
         compressionState.errorMessage = nil
         defer { compressionState.isDeletingOriginal = false }
 
         do {
             if let asset = originalAsset {
-                suppressNextObserverRescan = true
+                suppressObserverUntil = CFAbsoluteTimeGetCurrent() + 5.0
                 try await photoService.deleteAssets([asset])
+                suppressObserverUntil = CFAbsoluteTimeGetCurrent() + 5.0
             }
 
             let deletedIDs: Set<String> = [originalID]
+            suppressObserverUntil = CFAbsoluteTimeGetCurrent() + 5.0
             items.removeAll { $0.id == originalID }
             selectedItemIDs.remove(originalID)
             swipeHistory.removeAll { $0.itemID == originalID }
@@ -1018,7 +1045,6 @@ final class GalleryViewModel: ObservableObject {
             Haptics.notifySuccess()
             return true
         } catch {
-            suppressNextObserverRescan = false
             compressionState.errorMessage = error.localizedDescription
             return false
         }
@@ -1207,17 +1233,25 @@ final class GalleryViewModel: ObservableObject {
 
         let freedBytes = targets.reduce(into: Int64(0)) { $0 += $1.fileSize }
 
+        if scanPhase.isScanning {
+            cancelScan()
+        }
+        hasPendingExternalChange = false
+        taskStore.cancelDebouncedRescan()
+
         isDeletingSelection = true
         deletionErrorMessage = nil
         defer { isDeletingSelection = false }
 
         do {
             if !assets.isEmpty {
-                suppressNextObserverRescan = true
+                suppressObserverUntil = CFAbsoluteTimeGetCurrent() + 5.0
                 try await photoService.deleteAssets(assets)
+                suppressObserverUntil = CFAbsoluteTimeGetCurrent() + 5.0
             }
 
             let deletedIDs = Set(targets.map(\.id))
+            suppressObserverUntil = CFAbsoluteTimeGetCurrent() + 5.0
             let sessionDeletedBytes = swipeSessionItems.reduce(into: Int64(0)) { total, item in
                 if deletedIDs.contains(item.id) {
                     total += item.fileSize
@@ -1245,7 +1279,6 @@ final class GalleryViewModel: ObservableObject {
             Haptics.notifySuccess()
             return true
         } catch {
-            suppressNextObserverRescan = false
             deletionErrorMessage = error.localizedDescription
             return false
         }
@@ -1391,8 +1424,7 @@ final class GalleryViewModel: ObservableObject {
             guard let self = self else { return }
             for await _ in self.photoService.observeLibraryChanges() {
                 if Task.isCancelled { return }
-                if self.suppressNextObserverRescan {
-                    self.suppressNextObserverRescan = false
+                if self.shouldSuppressObserverRescan {
                     continue
                 }
                 guard self.authorizationState.canAccessLibrary else { continue }
@@ -1412,7 +1444,9 @@ final class GalleryViewModel: ObservableObject {
         let rescanTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard !Task.isCancelled, let self = self else { return }
-            if !self.scanPhase.isScanning && self.authorizationState.canAccessLibrary {
+            if !self.scanPhase.isScanning &&
+                !self.shouldSuppressObserverRescan &&
+                self.authorizationState.canAccessLibrary {
                 self.startScan(forceRestart: false)
             }
         }
@@ -1471,7 +1505,9 @@ final class GalleryViewModel: ObservableObject {
     }
 
     private func resetScanState() {
+        scanRunGeneration &+= 1
         hasPendingExternalChange = false
+        suppressObserverUntil = 0
         taskStore.cancelDebouncedRescan()
         taskStore.cancelScan()
         endScanLifecycleGuards(forGeneration: nil)

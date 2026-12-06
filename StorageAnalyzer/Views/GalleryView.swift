@@ -460,6 +460,13 @@ private struct ExplorerScanStatusStrip: View {
                         .font(.caption.bold())
                         .foregroundStyle(.secondary)
                     Spacer()
+                    Button(action: onCancel) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.tr("scan.stop"))
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 6)

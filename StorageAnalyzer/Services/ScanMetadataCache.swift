@@ -134,6 +134,29 @@ final class ScanMetadataCache: @unchecked Sendable {
         }
     }
 
+    func upsertRecord(_ record: CachedMediaRecord) {
+        guard let cacheURL = cacheURL else { return }
+        ioQueue.async {
+            var records: [CachedMediaRecord] = []
+            if let data = try? Data(contentsOf: cacheURL),
+               let snapshot = try? PropertyListDecoder().decode(CachedLibrarySnapshot.self, from: data),
+               snapshot.version == Self.currentVersion {
+                records = snapshot.records
+            }
+            if let existingIndex = records.firstIndex(where: { $0.id == record.id }) {
+                records[existingIndex] = record
+            } else {
+                records.insert(record, at: 0)
+            }
+            let updated = CachedLibrarySnapshot(version: Self.currentVersion, records: records)
+            let encoder = PropertyListEncoder()
+            encoder.outputFormat = .binary
+            if let updatedData = try? encoder.encode(updated) {
+                try? updatedData.write(to: cacheURL, options: .atomic)
+            }
+        }
+    }
+
     func removeRecords(for ids: Set<String>) {
         guard !ids.isEmpty, let cacheURL = cacheURL else { return }
         ioQueue.async {

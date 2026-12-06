@@ -900,6 +900,74 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertEqual(mockSimilar.clearCacheCallCount, 1)
         XCTAssertEqual(viewModel.lastFreedBytes, 0)
     }
+
+    func testTruncatedScanStreamClearsSyncingAndSuppressesInAppChangeBursts() async {
+        let vid = MediaItem(id: "v1", kind: .video, fileSize: 90_000_000, isLocallyAvailable: true)
+        let photo = MediaItem(id: "p1", kind: .photo, fileSize: 3_000_000, isLocallyAvailable: true)
+
+        let mockPhotoService = MockPhotoLibraryService(initialState: .authorized)
+        mockPhotoService.cachedItemsToReturn = [vid, photo]
+        // Stream emits a non-completed progress snapshot then finishes cleanly without `isCompleted: true`
+        mockPhotoService.snapshotsToEmit = [
+            LibraryScanSnapshot(
+                items: [],
+                scannedCount: 1,
+                totalCount: 2,
+                totalBytes: 93_000_000,
+                localBytes: 93_000_000,
+                isCompleted: false,
+                includesItemList: false,
+                statusMessage: L10n.tr("scan.syncing")
+            )
+        ]
+
+        let mockCompressor = MockVideoCompressionService()
+        mockCompressor.compressedResultToReturn = VideoCompressionResult(
+            originalItem: vid,
+            compressedItem: MediaItem(id: "v1-comp", kind: .video, fileSize: 30_000_000, isLocallyAvailable: true),
+            preset: .balanced1080p,
+            originalBytes: 90_000_000,
+            compressedBytes: 30_000_000
+        )
+
+        let viewModel = GalleryViewModel(
+            photoService: mockPhotoService,
+            thumbnailLoader: MockThumbnailCache(),
+            videoCompressor: mockCompressor
+        )
+
+        viewModel.onAppear()
+        try? await Task.sleep(nanoseconds: 180_000_000)
+
+        // Must never stay stuck on Syncing when stream ends without `isCompleted: true`
+        XCTAssertFalse(viewModel.scanProgressState.isBackgroundDeltaSync)
+        XCTAssertEqual(viewModel.scanPhase, .completed)
+        let scansAfterLaunch = mockPhotoService.scanCallCount
+
+        // Trigger deletion + multiple rapid PHChange bursts -> must be suppressed, no rescan triggered
+        viewModel.enterSelectionMode(selecting: photo)
+        let deleted = await viewModel.deleteSelectedItems()
+        XCTAssertTrue(deleted)
+
+        mockPhotoService.emitLibraryChange()
+        mockPhotoService.emitLibraryChange()
+        try? await Task.sleep(nanoseconds: 1_700_000_000)
+
+        XCTAssertEqual(mockPhotoService.scanCallCount, scansAfterLaunch)
+        XCTAssertFalse(viewModel.scanProgressState.isBackgroundDeltaSync)
+
+        // Trigger compression + PHChange bursts -> upsertCachedItem called & no rescan triggered
+        viewModel.startVideoCompression(for: vid, preset: .balanced1080p)
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(mockPhotoService.upsertedItemIDs, ["v1-comp"])
+
+        mockPhotoService.emitLibraryChange()
+        mockPhotoService.emitLibraryChange()
+        try? await Task.sleep(nanoseconds: 1_700_000_000)
+
+        XCTAssertEqual(mockPhotoService.scanCallCount, scansAfterLaunch)
+        XCTAssertFalse(viewModel.scanProgressState.isBackgroundDeltaSync)
+    }
 }
 
 // MARK: - Test Doubles
@@ -912,6 +980,8 @@ private final class MockPhotoLibraryService: PhotoLibraryServicing {
     var scanCallCount = 0
     var clearCacheCallCount = 0
     var scanDelayNanoseconds: UInt64 = 0
+    var upsertedItemIDs: [String] = []
+    private var changeContinuation: AsyncStream<Void>.Continuation?
 
     init(initialState: PhotoAuthorizationState) {
         self.currentState = initialState
@@ -952,10 +1022,20 @@ private final class MockPhotoLibraryService: PhotoLibraryServicing {
     }
 
     func observeLibraryChanges() -> AsyncStream<Void> {
-        AsyncStream { _ in }
+        AsyncStream { continuation in
+            self.changeContinuation = continuation
+        }
+    }
+
+    func emitLibraryChange() {
+        changeContinuation?.yield(())
     }
 
     func deleteAssets(_ assets: [PHAsset]) async throws {}
+
+    func upsertCachedItem(_ item: MediaItem) {
+        upsertedItemIDs.append(item.id)
+    }
 
     func clearCache() {
         clearCacheCallCount += 1
