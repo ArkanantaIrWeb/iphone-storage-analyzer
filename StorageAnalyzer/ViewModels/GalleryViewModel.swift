@@ -16,6 +16,46 @@ enum ScanPhase: Equatable {
     }
 }
 
+/// Grid column density options with corresponding PhotoKit target thumbnail sizes.
+enum GridDensity: Int, CaseIterable, Identifiable, Equatable {
+    case three = 3
+    case four = 4
+    case five = 5
+
+    var id: Int { rawValue }
+
+    var title: String {
+        "\(rawValue) Kolom"
+    }
+
+    var thumbnailSize: CGSize {
+        switch self {
+        case .three:
+            return CGSize(width: 140, height: 140)
+        case .four:
+            return CGSize(width: 110, height: 110)
+        case .five:
+            return CGSize(width: 90, height: 90)
+        }
+    }
+
+    func zoomedIn() -> GridDensity {
+        switch self {
+        case .five: return .four
+        case .four: return .three
+        case .three: return .three
+        }
+    }
+
+    func zoomedOut() -> GridDensity {
+        switch self {
+        case .three: return .four
+        case .four: return .five
+        case .five: return .five
+        }
+    }
+}
+
 /// Isolated observable state for high-frequency scan progress ticks so `GalleryView`'s
 /// 16,000+ item `LazyVGrid` does not redraw on every 0.2s progress update.
 @MainActor
@@ -27,6 +67,7 @@ final class ScanProgressState: ObservableObject {
     @Published var scannedBytes: Int64 = 0
     @Published var localBytes: Int64 = 0
     @Published var statusMessage: String = "Memeriksa galeri…"
+    @Published var isBackgroundDeltaSync: Bool = false
 
     var formattedScannedSize: String {
         MediaSizeFormatter.string(fromByteCount: scannedBytes)
@@ -40,6 +81,7 @@ final class ScanProgressState: ObservableObject {
         scannedBytes = 0
         localBytes = 0
         statusMessage = "Memeriksa galeri…"
+        isBackgroundDeltaSync = false
     }
 }
 
@@ -68,6 +110,15 @@ final class GalleryViewModel: ObservableObject {
     @Published var displayMode: GalleryDisplayMode = .grid {
         didSet {
             guard displayMode != oldValue else { return }
+            thumbnailLoader.stopAllCaching()
+        }
+    }
+    @Published var gridDensity: GridDensity = GridDensity(
+        rawValue: UserDefaults.standard.integer(forKey: "preferredGridDensity")
+    ) ?? .three {
+        didSet {
+            guard gridDensity != oldValue else { return }
+            UserDefaults.standard.set(gridDensity.rawValue, forKey: "preferredGridDensity")
             thumbnailLoader.stopAllCaching()
         }
     }
@@ -142,6 +193,7 @@ final class GalleryViewModel: ObservableObject {
     private var hasPendingExternalChange = false
     private var filterGeneration: UInt64 = 0
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var isHydratingCache = false
 
     init(
         photoService: PhotoLibraryServicing,
@@ -184,7 +236,7 @@ final class GalleryViewModel: ObservableObject {
 
         let newlyAuthorized = !previousState.canAccessLibrary && updatedState.canAccessLibrary
         if autoScanIfAuthorized && (newlyAuthorized || scanPhase == .idle) {
-            startScan()
+            hydrateFromCacheAndSync()
         }
     }
 
@@ -193,12 +245,69 @@ final class GalleryViewModel: ObservableObject {
             let newState = await photoService.requestAuthorization()
             authorizationState = newState
             if newState.canAccessLibrary {
-                startScan(forceRestart: false)
+                hydrateFromCacheAndSync()
             }
         }
     }
 
-    func startScan(forceRestart: Bool = false, ignoreCache: Bool = false) {
+    /// Hydrates cached records off the main thread in < 0.2s, then runs quiet delta sync in background.
+    func hydrateFromCacheAndSync() {
+        guard authorizationState.canAccessLibrary else {
+            resetScanState()
+            return
+        }
+        guard !isHydratingCache, !scanPhase.isScanning else { return }
+
+        if !items.isEmpty {
+            startScan(forceRestart: false, ignoreCache: false, isBackgroundSync: true)
+            return
+        }
+
+        isHydratingCache = true
+        let activeCriteria = criteria
+        Task { [weak self] in
+            guard let self = self else { return }
+            let cachedItems = await self.photoService.loadCachedItems()
+
+            if cachedItems.isEmpty {
+                self.isHydratingCache = false
+                guard !Task.isCancelled, self.authorizationState.canAccessLibrary, !self.scanPhase.isScanning else { return }
+                self.startScan(forceRestart: false, ignoreCache: false, isBackgroundSync: false)
+                return
+            }
+
+            let prepared = await Task.detached(priority: .userInitiated) {
+                let filtered = activeCriteria.apply(to: cachedItems)
+                let filteredBytes = filtered.reduce(into: Int64(0)) { $0 += $1.fileSize }
+                let segments = FilterCriteria.storageSegments(from: filtered)
+                let nextSections = activeCriteria.buildSections(from: filtered)
+                return (filtered, filteredBytes, segments, nextSections)
+            }.value
+
+            self.isHydratingCache = false
+            guard !Task.isCancelled, self.authorizationState.canAccessLibrary else { return }
+
+            if self.items.isEmpty {
+                self.items = cachedItems
+                self.recomputeLibraryTotals()
+                if self.criteria == activeCriteria {
+                    self.filteredItems = prepared.0
+                    self.filteredTotalBytes = prepared.1
+                    self.storageSegments = prepared.2
+                    self.sections = prepared.3
+                } else {
+                    self.recomputeFilteredState()
+                }
+                self.startScan(forceRestart: false, ignoreCache: false, isBackgroundSync: true)
+            }
+        }
+    }
+
+    func startScan(
+        forceRestart: Bool = false,
+        ignoreCache: Bool = false,
+        isBackgroundSync: Bool? = nil
+    ) {
         let currentState = photoService.currentAuthorizationState()
         authorizationState = currentState
 
@@ -216,14 +325,24 @@ final class GalleryViewModel: ObservableObject {
         taskStore.cancelScan()
         thumbnailLoader.stopAllCaching()
 
+        let runAsBackgroundDelta = isBackgroundSync ?? (!ignoreCache && !items.isEmpty)
+        scanProgressState.isBackgroundDeltaSync = runAsBackgroundDelta
         scanProgressState.phase = .scanning
-        scanProgressState.progress = 0.0
-        scanProgressState.scannedCount = 0
-        scanProgressState.totalCount = 0
-        scanProgressState.scannedBytes = 0
-        scanProgressState.localBytes = 0
 
-        beginScanLifecycleGuards()
+        if runAsBackgroundDelta {
+            scanProgressState.statusMessage = "Menyinkronkan..."
+        } else {
+            scanProgressState.progress = 0.0
+            scanProgressState.scannedCount = 0
+            scanProgressState.totalCount = 0
+            scanProgressState.scannedBytes = 0
+            scanProgressState.localBytes = 0
+            scanProgressState.statusMessage = "Memeriksa galeri…"
+        }
+
+        if !runAsBackgroundDelta {
+            beginScanLifecycleGuards()
+        }
 
         let task = Task { [weak self] in
             guard let self = self else { return }
@@ -242,6 +361,7 @@ final class GalleryViewModel: ObservableObject {
             } catch {
                 self.endScanLifecycleGuards()
                 if !Task.isCancelled {
+                    self.scanProgressState.isBackgroundDeltaSync = false
                     self.scanProgressState.phase = .failed(error.localizedDescription)
                 }
             }
@@ -252,6 +372,7 @@ final class GalleryViewModel: ObservableObject {
     func cancelScan() {
         taskStore.cancelScan()
         endScanLifecycleGuards()
+        scanProgressState.isBackgroundDeltaSync = false
         if scanProgressState.phase.isScanning {
             scanProgressState.phase = items.isEmpty ? .idle : .completed
         }
@@ -359,12 +480,42 @@ final class GalleryViewModel: ObservableObject {
         }
     }
 
+    func setGridDensity(_ density: GridDensity) {
+        guard gridDensity != density else { return }
+        Haptics.selectionChanged()
+        gridDensity = density
+    }
+
+    func enterSelectionMode(selecting item: MediaItem) {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        if !isSelectionMode {
+            isSelectionMode = true
+        }
+        selectedItemIDs.insert(item.id)
+    }
+
     func toggleSelection(for item: MediaItem) {
         Haptics.selectionChanged()
         if selectedItemIDs.contains(item.id) {
             selectedItemIDs.remove(item.id)
         } else {
             selectedItemIDs.insert(item.id)
+        }
+    }
+
+    /// Sets selection state directly for drag-to-select; returns `true` if state changed.
+    @discardableResult
+    func setSelection(_ selected: Bool, for item: MediaItem) -> Bool {
+        if selected {
+            guard !selectedItemIDs.contains(item.id) else { return false }
+            selectedItemIDs.insert(item.id)
+            Haptics.selectionChanged()
+            return true
+        } else {
+            guard selectedItemIDs.contains(item.id) else { return false }
+            selectedItemIDs.remove(item.id)
+            Haptics.selectionChanged()
+            return true
         }
     }
 
@@ -399,7 +550,7 @@ final class GalleryViewModel: ObservableObject {
     @discardableResult
     func deleteSelectedItems() async -> Bool {
         let targets = items.filter { selectedItemIDs.contains($0.id) }
-        let assets = targets.compactMap(\.asset)
+        let assets = targets.compactMap { resolveAsset(for: $0) }
         guard !targets.isEmpty else { return false }
 
         let freedBytes = targets.reduce(into: Int64(0)) { $0 += $1.fileSize }
@@ -440,13 +591,17 @@ final class GalleryViewModel: ObservableObject {
 
     // MARK: - Thumbnail Helpers
 
+    private func resolveAsset(for item: MediaItem) -> PHAsset? {
+        item.asset ?? photoService.resolveAsset(for: item.id)
+    }
+
     @discardableResult
     func loadThumbnail(
         for item: MediaItem,
         targetSize: CGSize,
         completion: @escaping (_ image: UIImage?, _ isDegraded: Bool) -> Void
     ) -> PHImageRequestID {
-        guard let asset = item.asset else {
+        guard let asset = resolveAsset(for: item) else {
             completion(nil, false)
             return PHInvalidImageRequestID
         }
@@ -462,17 +617,17 @@ final class GalleryViewModel: ObservableObject {
     }
 
     func updateThumbnailPreheatWindow(for items: [MediaItem], targetSize: CGSize) {
-        let assets = items.compactMap(\.asset)
+        let assets = items.compactMap { resolveAsset(for: $0) }
         thumbnailLoader.updatePreheatWindow(assets: assets, targetSize: targetSize)
     }
 
     func preheatThumbnails(for items: [MediaItem], targetSize: CGSize) {
-        let assets = items.compactMap(\.asset)
+        let assets = items.compactMap { resolveAsset(for: $0) }
         thumbnailLoader.startCaching(assets: assets, targetSize: targetSize)
     }
 
     func stopPreheatingThumbnails(for items: [MediaItem], targetSize: CGSize) {
-        let assets = items.compactMap(\.asset)
+        let assets = items.compactMap { resolveAsset(for: $0) }
         thumbnailLoader.stopCaching(assets: assets, targetSize: targetSize)
     }
 
@@ -484,7 +639,7 @@ final class GalleryViewModel: ObservableObject {
         progressHandler: ((Double) -> Void)?,
         completion: @escaping (_ image: UIImage?, _ isDegraded: Bool) -> Void
     ) -> PHImageRequestID {
-        guard let asset = item.asset else {
+        guard let asset = resolveAsset(for: item) else {
             completion(nil, false)
             return PHInvalidImageRequestID
         }
@@ -501,7 +656,7 @@ final class GalleryViewModel: ObservableObject {
         progressHandler: ((Double) -> Void)?,
         completion: @escaping (_ playerItem: AVPlayerItem?) -> Void
     ) -> PHImageRequestID {
-        guard let asset = item.asset else {
+        guard let asset = resolveAsset(for: item) else {
             completion(nil)
             return PHInvalidImageRequestID
         }
@@ -513,7 +668,7 @@ final class GalleryViewModel: ObservableObject {
     }
 
     func inspectMetadata(for item: MediaItem) async -> MediaInspectionMetadata {
-        guard let asset = item.asset else {
+        guard let asset = resolveAsset(for: item) else {
             return MediaInspectionMetadata(fileName: item.id, frameRate: nil)
         }
         return await thumbnailLoader.inspectMetadata(for: asset)
@@ -555,6 +710,7 @@ final class GalleryViewModel: ObservableObject {
     }
 
     private func applySnapshot(_ snapshot: LibraryScanSnapshot) {
+        let wasBackgroundSync = scanProgressState.isBackgroundDeltaSync
         scanProgressState.scannedCount = snapshot.scannedCount
         scanProgressState.totalCount = snapshot.totalCount
         scanProgressState.scannedBytes = snapshot.totalBytes
@@ -574,12 +730,15 @@ final class GalleryViewModel: ObservableObject {
 
         if snapshot.isCompleted {
             scanProgressState.phase = .completed
+            scanProgressState.isBackgroundDeltaSync = false
             endScanLifecycleGuards()
             if !selectedItemIDs.isEmpty {
                 let allItemIDs = Set(snapshot.items.map(\.id))
                 selectedItemIDs.formIntersection(allItemIDs)
             }
-            Haptics.notifySuccess()
+            if !wasBackgroundSync {
+                Haptics.notifySuccess()
+            }
             if hasPendingExternalChange {
                 hasPendingExternalChange = false
                 scheduleDebouncedExternalRescan()
@@ -651,11 +810,7 @@ final class GalleryViewModel: ObservableObject {
         let snapshotCriteria = criteria
 
         if snapshotItems.count <= 1200 {
-            let nextFiltered = snapshotCriteria.apply(to: snapshotItems)
-            filteredItems = nextFiltered
-            filteredTotalBytes = nextFiltered.reduce(into: Int64(0)) { $0 += $1.fileSize }
-            storageSegments = FilterCriteria.storageSegments(from: nextFiltered)
-            sections = snapshotCriteria.buildSections(from: nextFiltered)
+            recomputeFilteredStateSync()
             return
         }
 
@@ -673,6 +828,14 @@ final class GalleryViewModel: ObservableObject {
                 self.sections = nextSections
             }
         }
+    }
+
+    private func recomputeFilteredStateSync() {
+        let nextFiltered = criteria.apply(to: items)
+        filteredItems = nextFiltered
+        filteredTotalBytes = nextFiltered.reduce(into: Int64(0)) { $0 += $1.fileSize }
+        storageSegments = FilterCriteria.storageSegments(from: nextFiltered)
+        sections = criteria.buildSections(from: nextFiltered)
     }
 
     private func showFreedToast(bytes: Int64) {

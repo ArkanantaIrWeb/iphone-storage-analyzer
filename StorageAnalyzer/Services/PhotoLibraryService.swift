@@ -15,10 +15,12 @@ enum PhotoLibraryError: LocalizedError {
     }
 }
 
-/// Protocol defining on-device PhotoKit authorization, scanning, deletion, and observation operations.
+/// Protocol defining on-device PhotoKit authorization, cache hydration, delta sync, deletion, and observation operations.
 protocol PhotoLibraryServicing: AnyObject {
     func currentAuthorizationState() -> PhotoAuthorizationState
     func requestAuthorization() async -> PhotoAuthorizationState
+    func loadCachedItems() async -> [MediaItem]
+    func resolveAsset(for localIdentifier: String) -> PHAsset?
     func scanLibrary(ignoreCache: Bool) -> AsyncThrowingStream<LibraryScanSnapshot, Error>
     func observeLibraryChanges() -> AsyncStream<Void>
     func deleteAssets(_ assets: [PHAsset]) async throws
@@ -126,7 +128,24 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
             }
         }
 
-        metadataCache.removeEntries(for: deletedIDs)
+        metadataCache.removeRecords(for: deletedIDs)
+    }
+
+    func loadCachedItems() async -> [MediaItem] {
+        guard currentAuthorizationState().canAccessLibrary else { return [] }
+        let cache = self.metadataCache
+        return await withCheckedContinuation { continuation in
+            scanQueue.async {
+                let records = cache.loadOrderedRecords()
+                let hydrated = records.map { $0.toMediaItem() }
+                continuation.resume(returning: hydrated)
+            }
+        }
+    }
+
+    func resolveAsset(for localIdentifier: String) -> PHAsset? {
+        guard currentAuthorizationState().canAccessLibrary else { return nil }
+        return PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil).firstObject
     }
 
     func scanLibrary(ignoreCache: Bool = false) -> AsyncThrowingStream<LibraryScanSnapshot, Error> {
@@ -220,7 +239,7 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
         let totalCount = fetchResult.count
 
         if totalCount == 0 {
-            metadataCache.save([:])
+            metadataCache.saveOrderedRecords([])
             let emptySnapshot = LibraryScanSnapshot(
                 items: [],
                 scannedCount: 0,
@@ -235,9 +254,10 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
             return
         }
 
-        var cachedEntries = metadataCache.load()
-        var nextCacheEntries: [String: CachedAssetInspection] = [:]
-        nextCacheEntries.reserveCapacity(totalCount)
+        var cachedEntries = metadataCache.loadDictionary()
+        let hasCachedBaseline = !cachedEntries.isEmpty
+        var nextRecords: [CachedMediaRecord] = []
+        nextRecords.reserveCapacity(totalCount)
 
         // Prioritize Videos & Screen Recordings first so the biggest space hogs appear in ~1–2 seconds.
         var videoIndices: [Int] = []
@@ -274,6 +294,10 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
         var hasYieldedInitialList = false
         var hasFlushedVideoMilestone = (videoCount == 0)
 
+        let nowWallTimestamp = Date().timeIntervalSince1970
+        let availabilityRefreshInterval: TimeInterval = 43_200 // 12 hours
+        var remainingAvailabilityRefreshBudget = hasCachedBaseline ? 300 : 0
+
         let batchSize = 240
         let initialFlushThreshold = 30
         let listFlushInterval = 2500
@@ -284,10 +308,11 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
         while batchStart < totalCount {
             if cancellationToken.isCancelled {
                 if newlyInspectedSinceLastSave > 0 {
-                    for (key, value) in cachedEntries where nextCacheEntries[key] == nil {
-                        nextCacheEntries[key] = value
+                    var mergedMap = cachedEntries
+                    for record in nextRecords {
+                        mergedMap[record.id] = record
                     }
-                    metadataCache.save(nextCacheEntries)
+                    metadataCache.saveOrderedRecords(Array(mergedMap.values))
                 }
                 continuation.finish()
                 return
@@ -299,8 +324,8 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
             var batchAssets: [PHAsset] = []
             batchAssets.reserveCapacity(countInBatch)
             var batchSlots = [MediaItem?](repeating: nil, count: countInBatch)
+            var batchRecordSlots = [CachedMediaRecord?](repeating: nil, count: countInBatch)
             var cacheMissSlots: [Int] = []
-            var batchCacheUpdates: [(String, CachedAssetInspection)] = []
 
             autoreleasepool {
                 for offset in 0..<countInBatch {
@@ -311,26 +336,38 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
                     let modTimestamp = asset.modificationDate?.timeIntervalSince1970
                     if let cached = cachedEntries[asset.localIdentifier],
                        cached.modificationTimestamp == modTimestamp {
-                        let kind = MediaKind.classify(
-                            asset: asset,
-                            screenRecordingIdentifiers: screenRecordingIDs
-                        )
-                        let item = MediaItem(
-                            id: asset.localIdentifier,
-                            asset: asset,
-                            kind: kind,
-                            fileSize: cached.fileSize,
-                            isLocallyAvailable: cached.isLocallyAvailable,
-                            creationDate: asset.creationDate,
-                            modificationDate: asset.modificationDate,
-                            pixelWidth: asset.pixelWidth,
-                            pixelHeight: asset.pixelHeight,
-                            duration: asset.duration,
-                            isFavorite: asset.isFavorite,
-                            resourceCount: cached.resourceCount
-                        )
-                        batchSlots[offset] = item
-                        nextCacheEntries[asset.localIdentifier] = cached
+                        let needsAvailabilityRefresh = remainingAvailabilityRefreshBudget > 0 &&
+                            (nowWallTimestamp - cached.lastAvailabilityCheckTimestamp) >= availabilityRefreshInterval
+
+                        if needsAvailabilityRefresh {
+                            remainingAvailabilityRefreshBudget -= 1
+                            cacheMissSlots.append(offset)
+                        } else {
+                            let kind = MediaKind.classify(
+                                asset: asset,
+                                screenRecordingIdentifiers: screenRecordingIDs
+                            )
+                            let item = MediaItem(
+                                id: asset.localIdentifier,
+                                asset: asset,
+                                kind: kind,
+                                fileSize: cached.fileSize,
+                                isLocallyAvailable: cached.isLocallyAvailable,
+                                creationDate: asset.creationDate,
+                                modificationDate: asset.modificationDate,
+                                pixelWidth: asset.pixelWidth,
+                                pixelHeight: asset.pixelHeight,
+                                duration: asset.duration,
+                                isFavorite: asset.isFavorite,
+                                resourceCount: cached.resourceCount
+                            )
+                            let updatedRecord = CachedMediaRecord(
+                                from: item,
+                                lastAvailabilityCheckTimestamp: cached.lastAvailabilityCheckTimestamp
+                            )
+                            batchSlots[offset] = item
+                            batchRecordSlots[offset] = updatedRecord
+                        }
                     } else {
                         cacheMissSlots.append(offset)
                     }
@@ -342,7 +379,7 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
                 let missesSnapshot = cacheMissSlots
                 let missCount = missesSnapshot.count
                 let workerCount = min(6, missCount)
-                let slotBuffer = ConcurrentSlotBuffer<(item: MediaItem, cacheRecord: CachedAssetInspection)>(count: missCount)
+                let slotBuffer = ConcurrentSlotBuffer<(item: MediaItem, cacheRecord: CachedMediaRecord)>(count: missCount)
 
                 DispatchQueue.concurrentPerform(iterations: workerCount) { workerIndex in
                     let startIdx = (missCount * workerIndex) / workerCount
@@ -374,11 +411,9 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
                                 isFavorite: asset.isFavorite,
                                 resourceCount: inspection.resourceCount
                             )
-                            let record = CachedAssetInspection(
-                                modificationTimestamp: asset.modificationDate?.timeIntervalSince1970,
-                                fileSize: inspection.totalBytes,
-                                isLocallyAvailable: inspection.isLocallyAvailable,
-                                resourceCount: inspection.resourceCount
+                            let record = CachedMediaRecord(
+                                from: item,
+                                lastAvailabilityCheckTimestamp: nowWallTimestamp
                             )
                             slotBuffer.set(item: (item, record), at: i)
                         }
@@ -389,23 +424,21 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
                     if let resolved = slotBuffer.get(at: i) {
                         let offset = cacheMissSlots[i]
                         batchSlots[offset] = resolved.item
-                        batchCacheUpdates.append((resolved.item.id, resolved.cacheRecord))
+                        batchRecordSlots[offset] = resolved.cacheRecord
+                        cachedEntries[resolved.item.id] = resolved.cacheRecord
+                        newlyInspectedSinceLastSave += 1
                     }
                 }
             }
 
-            for (id, record) in batchCacheUpdates {
-                nextCacheEntries[id] = record
-                cachedEntries[id] = record
-                newlyInspectedSinceLastSave += 1
-            }
-
-            for slot in batchSlots {
-                guard let item = slot else { continue }
-                scannedItems.append(item)
-                totalBytes += item.fileSize
-                if item.isLocallyAvailable {
-                    localBytes += item.fileSize
+            for offset in 0..<countInBatch {
+                if let item = batchSlots[offset], let record = batchRecordSlots[offset] {
+                    scannedItems.append(item)
+                    nextRecords.append(record)
+                    totalBytes += item.fileSize
+                    if item.isLocallyAvailable {
+                        localBytes += item.fileSize
+                    }
                 }
             }
 
@@ -413,19 +446,19 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
             let justFinishedVideos = !hasFlushedVideoMilestone && scannedCount >= videoCount
             if justFinishedVideos || newlyInspectedSinceLastSave >= 1500 {
                 newlyInspectedSinceLastSave = 0
-                var merged = cachedEntries
-                for (key, value) in nextCacheEntries {
-                    merged[key] = value
+                var mergedMap = cachedEntries
+                for record in nextRecords {
+                    mergedMap[record.id] = record
                 }
-                metadataCache.save(merged)
+                metadataCache.saveOrderedRecords(Array(mergedMap.values))
             }
 
             let now = CFAbsoluteTimeGetCurrent()
-            let shouldFlushEarlyList = !hasYieldedInitialList && scannedCount >= initialFlushThreshold
-            let shouldFlushBatchList = (scannedCount - lastListFlushCount) >= listFlushInterval
-            let shouldFlushList = shouldFlushEarlyList || justFinishedVideos || shouldFlushBatchList
+            let shouldFlushEarlyList = !hasCachedBaseline && !hasYieldedInitialList && scannedCount >= initialFlushThreshold
+            let shouldFlushBatchList = !hasCachedBaseline && (scannedCount - lastListFlushCount) >= listFlushInterval
+            let shouldFlushList = shouldFlushEarlyList || (!hasCachedBaseline && justFinishedVideos) || shouldFlushBatchList
 
-            if scannedCount < totalCount && (shouldFlushList || (now - lastProgressYieldTime) >= 0.2) {
+            if scannedCount < totalCount && (shouldFlushList || (now - lastProgressYieldTime) >= 0.25) {
                 lastProgressYieldTime = now
                 if shouldFlushList {
                     hasYieldedInitialList = true
@@ -434,9 +467,14 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
                     }
                     lastListFlushCount = scannedCount
                 }
-                let statusMsg = scannedCount <= videoCount
-                    ? "Memeriksa video besar…"
-                    : "Memeriksa foto & screenshot…"
+                let statusMsg: String
+                if hasCachedBaseline {
+                    statusMsg = "Menyinkronkan..."
+                } else {
+                    statusMsg = scannedCount <= videoCount
+                        ? "Memeriksa video besar…"
+                        : "Memeriksa foto & screenshot…"
+                }
 
                 let snapshot = LibraryScanSnapshot(
                     items: shouldFlushList ? scannedItems : [],
@@ -459,7 +497,7 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
             return
         }
 
-        metadataCache.save(nextCacheEntries)
+        metadataCache.saveOrderedRecords(nextRecords)
 
         let finalSnapshot = LibraryScanSnapshot(
             items: scannedItems,

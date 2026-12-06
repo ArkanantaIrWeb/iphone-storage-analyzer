@@ -42,17 +42,24 @@ struct MediaSectionHeaderView: View {
     }
 }
 
-/// Square 3-column grid cell with a bottom-right dark translucent size pill badge,
-/// bottom-left quick expand icon, and long-press preview support.
+/// Adaptive square grid cell (3, 4, or 5 columns) with Apple Photos interaction:
+/// Tap opens Quick Preview when not selecting (or toggles selection when selecting);
+/// Long-press enters selection mode (or opens Quick Preview while selecting).
 struct MediaGridCellView: View {
     let item: MediaItem
     let isSelected: Bool
     let isSelectionMode: Bool
+    let gridDensity: GridDensity
     let targetSize: CGSize
     let loadThumbnail: (MediaItem, CGSize, @escaping (UIImage?, Bool) -> Void) -> PHImageRequestID
     let cancelRequest: (PHImageRequestID) -> Void
     let onTap: () -> Void
+    let onLongPress: () -> Void
     let onPreview: () -> Void
+
+    private var isCompactDensity: Bool {
+        gridDensity == .five
+    }
 
     var body: some View {
         Color.clear
@@ -68,7 +75,7 @@ struct MediaGridCellView: View {
             )
             .clipped()
             .overlay(
-                Color(UIColor.systemBlue).opacity(isSelected ? 0.14 : 0)
+                Color(UIColor.systemBlue).opacity(isSelected ? 0.16 : 0)
                     .clipShape(RoundedRectangle(cornerRadius: isSelected ? 8 : 0, style: .continuous))
             )
             .overlay(topOverlay, alignment: .top)
@@ -77,17 +84,22 @@ struct MediaGridCellView: View {
                 RoundedRectangle(cornerRadius: isSelected ? 8 : 0, style: .continuous)
                     .stroke(
                         isSelected ? Color(UIColor.systemBlue) : Color.clear,
-                        lineWidth: 2.5
+                        lineWidth: isCompactDensity ? 2 : 2.5
                     )
             )
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: VisibleCellFramesKey.self,
+                        value: isSelectionMode ? [item.id: proxy.frame(in: .named("GalleryScroll"))] : [:]
+                    )
+                }
+            )
             .scaleEffect(isSelected ? 0.92 : 1.0)
-            .animation(.spring(response: 0.24, dampingFraction: 0.72), value: isSelected)
+            .animation(.spring(response: 0.22, dampingFraction: 0.74), value: isSelected)
             .contentShape(Rectangle())
             .onTapGesture(perform: onTap)
-            .onLongPressGesture(minimumDuration: 0.35) {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                onPreview()
-            }
+            .onLongPressGesture(minimumDuration: 0.32, perform: onLongPress)
     }
 
     private var topOverlay: some View {
@@ -95,23 +107,23 @@ struct MediaGridCellView: View {
             if item.kind == .video || item.kind == .screenRecording, let duration = item.formattedDuration {
                 HStack(spacing: 3) {
                     Image(systemName: item.kind == .screenRecording ? "record.circle" : "play.fill")
-                        .font(.system(size: 8, weight: .bold))
+                        .font(.system(size: isCompactDensity ? 7 : 8, weight: .bold))
                     Text(duration)
-                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .font(.system(size: isCompactDensity ? 8.5 : 10, weight: .semibold).monospacedDigit())
                 }
                 .foregroundColor(.white)
-                .padding(.horizontal, 5)
+                .padding(.horizontal, isCompactDensity ? 4 : 5)
                 .padding(.vertical, 2)
                 .background(Color.black.opacity(0.55))
                 .clipShape(Capsule())
-            } else if item.kind == .livePhoto {
+            } else if item.kind == .livePhoto && !isCompactDensity {
                 Image(systemName: "livephoto")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundColor(.white)
                     .padding(4)
                     .background(Color.black.opacity(0.5))
                     .clipShape(Circle())
-            } else if !item.isLocallyAvailable {
+            } else if !item.isLocallyAvailable && !isCompactDensity {
                 Image(systemName: "icloud")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundColor(.white)
@@ -124,7 +136,7 @@ struct MediaGridCellView: View {
 
             if isSelectionMode || isSelected {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: isCompactDensity ? 16 : 20, weight: .semibold))
                     .foregroundColor(isSelected ? Color(UIColor.systemBlue) : .white)
                     .background(
                         Circle()
@@ -135,39 +147,41 @@ struct MediaGridCellView: View {
                     .transition(.scale.combined(with: .opacity))
             }
         }
-        .padding(5)
+        .padding(isCompactDensity ? 3 : 5)
     }
 
     private var bottomOverlay: some View {
         HStack(alignment: .bottom) {
-            Button(action: onPreview) {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundColor(.white)
-                    .padding(6)
-                    .background(Color.black.opacity(0.58))
-                    .clipShape(Circle())
+            if isSelectionMode && !isCompactDensity {
+                Button(action: onPreview) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(5)
+                        .background(Color.black.opacity(0.58))
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .contentShape(Circle())
+                .accessibilityLabel("Pratinjau \(item.kind.indonesianShortName)")
             }
-            .buttonStyle(.plain)
-            .contentShape(Circle())
-            .accessibilityLabel("Preview \(item.kind.displayName)")
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
             Text(item.formattedFileSize)
-                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                .font(.system(size: isCompactDensity ? 8.5 : 10, weight: .semibold).monospacedDigit())
                 .foregroundColor(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
+                .padding(.horizontal, isCompactDensity ? 4.5 : 6)
+                .padding(.vertical, isCompactDensity ? 2 : 3)
                 .background(Color.black.opacity(0.68))
                 .clipShape(Capsule())
         }
-        .padding(5)
+        .padding(isCompactDensity ? 3 : 5)
     }
 }
 
 /// Detailed list row displaying resolution, duration, date, storage location, file size,
-/// and quick preview via long-press or thumbnail expand icon.
+/// and natural tap/long-press behavior matching Apple Photos.
 struct MediaDetailedRowView: View {
     let item: MediaItem
     let isSelected: Bool
@@ -176,6 +190,7 @@ struct MediaDetailedRowView: View {
     let loadThumbnail: (MediaItem, CGSize, @escaping (UIImage?, Bool) -> Void) -> PHImageRequestID
     let cancelRequest: (PHImageRequestID) -> Void
     let onTap: () -> Void
+    let onLongPress: () -> Void
     let onPreview: () -> Void
 
     private static let dateFormatter: DateFormatter = {
@@ -211,7 +226,8 @@ struct MediaDetailedRowView: View {
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .padding(3),
+                .padding(3)
+                .opacity(isSelectionMode ? 1 : 0),
                 alignment: .bottomTrailing
             )
 
@@ -281,9 +297,6 @@ struct MediaDetailedRowView: View {
         .animation(.spring(response: 0.24, dampingFraction: 0.75), value: isSelected)
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
-        .onLongPressGesture(minimumDuration: 0.35) {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            onPreview()
-        }
+        .onLongPressGesture(minimumDuration: 0.32, perform: onLongPress)
     }
 }

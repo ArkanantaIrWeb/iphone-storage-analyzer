@@ -33,8 +33,8 @@ extension MediaKind {
     }
 }
 
-/// Collapsible iPhone-Storage-inspired summary card observing `ScanProgressState` directly
-/// so high-frequency progress updates never force the media grid to redraw.
+/// Collapsible iPhone-Storage-inspired summary card observing `ScanProgressState` directly.
+/// Displays a subtle non-blocking sync pill during background delta syncs instead of a full progress bar.
 struct StorageHeaderView: View {
     @ObservedObject var scanProgress: ScanProgressState
 
@@ -48,15 +48,23 @@ struct StorageHeaderView: View {
 
     @State private var isExpanded = true
 
+    private var isForegroundColdScan: Bool {
+        scanProgress.phase.isScanning && !scanProgress.isBackgroundDeltaSync
+    }
+
+    private var isQuietDeltaSync: Bool {
+        scanProgress.phase.isScanning && scanProgress.isBackgroundDeltaSync
+    }
+
     private var headerTitle: String {
-        if scanProgress.phase.isScanning {
+        if isForegroundColdScan {
             return hasActiveFilters ? "Memindai (Terfilter)…" : "Memindai Galeri…"
         }
         return hasActiveFilters ? "Hasil Filter" : "Penyimpanan Galeri"
     }
 
     private var displayedSizeText: String {
-        if scanProgress.phase.isScanning && !hasActiveFilters {
+        if isForegroundColdScan && !hasActiveFilters {
             return scanProgress.formattedScannedSize
         }
         return formattedFilteredSize
@@ -71,8 +79,10 @@ struct StorageHeaderView: View {
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(.secondary)
 
-                        if !isExpanded {
-                            Text("· \(scanProgress.phase.isScanning ? scanProgress.scannedCount : filteredCount) item")
+                        if isQuietDeltaSync {
+                            syncingPill
+                        } else if !isExpanded {
+                            Text("· \(isForegroundColdScan ? scanProgress.scannedCount : filteredCount) item")
                                 .font(.system(size: 12, weight: .medium).monospacedDigit())
                                 .foregroundColor(.secondary)
                         }
@@ -80,7 +90,7 @@ struct StorageHeaderView: View {
 
                     if isExpanded {
                         HStack(spacing: 6) {
-                            if scanProgress.phase.isScanning {
+                            if isForegroundColdScan {
                                 Text("\(scanProgress.scannedCount) dari \(scanProgress.totalCount) item")
                                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                                     .foregroundColor(.secondary)
@@ -107,7 +117,7 @@ struct StorageHeaderView: View {
                             .font(.system(size: isExpanded ? 21 : 16, weight: .bold).monospacedDigit())
                             .foregroundColor(.primary)
 
-                        if isExpanded && hasActiveFilters && !scanProgress.phase.isScanning {
+                        if isExpanded && hasActiveFilters && !isForegroundColdScan {
                             Text("Total \(formattedTotalSize)")
                                 .font(.system(size: 11, weight: .medium).monospacedDigit())
                                 .foregroundColor(.secondary)
@@ -156,7 +166,7 @@ struct StorageHeaderView: View {
                 }
             }
 
-            if scanProgress.phase.isScanning {
+            if isForegroundColdScan {
                 VStack(alignment: .leading, spacing: 4) {
                     ProgressView(value: scanProgress.progress, total: 1.0)
                         .tint(Color(UIColor.systemBlue))
@@ -185,6 +195,24 @@ struct StorageHeaderView: View {
         .padding(.horizontal, 16)
         .padding(.top, 6)
         .padding(.bottom, 6)
+    }
+
+    private var syncingPill: some View {
+        HStack(spacing: 4) {
+            ProgressView()
+                .scaleEffect(0.65)
+                .frame(width: 12, height: 12)
+            Text("Menyinkronkan...")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(.secondary)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .background(
+            Capsule()
+                .fill(Color(UIColor.tertiarySystemFill))
+        )
+        .transition(.opacity)
     }
 
     private var segmentedBar: some View {

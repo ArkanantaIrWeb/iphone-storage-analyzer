@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Main Apple Minimalist gallery view designed for everyday users with Smart Cleanup shortcuts,
-/// collapsible storage summary, simplified filter controls, floating selection bar, and quick preview.
+/// Main Apple Minimalist gallery view featuring instant cache-first startup, Apple Photos-grade
+/// drag-to-select, pinch-to-zoom grid density (3/4/5 columns), Smart Cleanup shortcuts, and quick preview.
 struct GalleryView: View {
     @ObservedObject var viewModel: GalleryViewModel
 
@@ -12,10 +12,22 @@ struct GalleryView: View {
     @State private var isShowingReviewSheet = false
     @State private var previewingItem: MediaItem?
 
-    private let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 3), count: 3)
-    private let gridTargetSize = CGSize(width: 140, height: 140)
+    @State private var hitTestStore = GridHitTestStore()
+    @State private var edgeScrollDirection: Int = 0
+    @State private var edgeScrollTask: Task<Void, Never>?
+    @State private var hasTriggeredPinchStep = false
+
     private let listThumbnailSize = CGSize(width: 60, height: 60)
     private let preheatLookahead = 15
+
+    private var gridColumns: [GridItem] {
+        let spacing: CGFloat = (viewModel.gridDensity == .three) ? 3 : 2
+        return Array(repeating: GridItem(.flexible(), spacing: spacing), count: viewModel.gridDensity.rawValue)
+    }
+
+    private var isActiveSelectionInteraction: Bool {
+        viewModel.isSelectionMode || viewModel.selectedCount > 0
+    }
 
     var body: some View {
         ZStack {
@@ -106,12 +118,16 @@ struct GalleryView: View {
 
             ToolbarItem(placement: .navigationBarTrailing) {
                 HStack(spacing: 14) {
-                    displayModeToggleButton
+                    displayDensityMenu
                     ScanControlToolbarButton(
                         scanProgress: viewModel.scanProgressState,
                         onCancel: viewModel.cancelScan,
-                        onQuickRefresh: { viewModel.startScan(forceRestart: true, ignoreCache: false) },
-                        onFullRescan: { viewModel.startScan(forceRestart: true, ignoreCache: true) }
+                        onQuickRefresh: {
+                            viewModel.startScan(forceRestart: true, ignoreCache: false, isBackgroundSync: !viewModel.items.isEmpty)
+                        },
+                        onFullRescan: {
+                            viewModel.startScan(forceRestart: true, ignoreCache: true, isBackgroundSync: false)
+                        }
                     )
                 }
             }
@@ -181,7 +197,7 @@ struct GalleryView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(Color(UIColor.systemYellow))
 
-            Text("Ketuk item untuk memilih · Tahan (tekan lama) untuk lihat & putar video")
+            Text("Ketuk item untuk melihat · Tahan atau tekan Pilih lalu geser untuk memilih banyak")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -213,45 +229,66 @@ struct GalleryView: View {
     }
 
     private var contentScrollView: some View {
-        ScrollView {
-            ScanErrorBannerView(scanProgress: viewModel.scanProgressState)
+        GeometryReader { scrollGeo in
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    ScanErrorBannerView(scanProgress: viewModel.scanProgressState)
 
-            if !hasDismissedUsageTip && !viewModel.filteredItems.isEmpty {
-                beginnerTipBanner
-            }
+                    if !hasDismissedUsageTip && !viewModel.filteredItems.isEmpty {
+                        beginnerTipBanner
+                    }
 
-            if viewModel.filteredItems.isEmpty {
-                GalleryEmptyStateView(
-                    scanProgress: viewModel.scanProgressState,
-                    hasAnyItems: !viewModel.items.isEmpty,
-                    hasActiveFilters: viewModel.criteria.hasActiveFilters,
-                    authorizationState: viewModel.authorizationState,
-                    onResetFilters: viewModel.resetFilters,
-                    onSelectPhotos: viewModel.presentLimitedLibraryPicker,
-                    onRescan: { viewModel.startScan(forceRestart: true, ignoreCache: false) }
-                )
-            } else {
-                LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    ForEach(viewModel.sections) { section in
-                        if viewModel.criteria.timeGroupingMode == .allDates {
-                            sectionContent(for: section)
-                        } else {
-                            Section {
-                                sectionContent(for: section)
-                            } header: {
-                                MediaSectionHeaderView(
-                                    section: section,
-                                    showSelectAll: true,
-                                    isAllSelected: viewModel.isAllSelected(in: section),
-                                    onToggleSelectAll: {
-                                        viewModel.toggleSelectAll(in: section)
+                    if viewModel.filteredItems.isEmpty {
+                        GalleryEmptyStateView(
+                            scanProgress: viewModel.scanProgressState,
+                            hasAnyItems: !viewModel.items.isEmpty,
+                            hasActiveFilters: viewModel.criteria.hasActiveFilters,
+                            authorizationState: viewModel.authorizationState,
+                            onResetFilters: viewModel.resetFilters,
+                            onSelectPhotos: viewModel.presentLimitedLibraryPicker,
+                            onRescan: {
+                                viewModel.startScan(forceRestart: true, ignoreCache: false, isBackgroundSync: false)
+                            }
+                        )
+                    } else {
+                        LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                            ForEach(viewModel.sections) { section in
+                                if viewModel.criteria.timeGroupingMode == .allDates {
+                                    sectionContent(for: section)
+                                } else {
+                                    Section {
+                                        sectionContent(for: section)
+                                    } header: {
+                                        MediaSectionHeaderView(
+                                            section: section,
+                                            showSelectAll: true,
+                                            isAllSelected: viewModel.isAllSelected(in: section),
+                                            onToggleSelectAll: {
+                                                viewModel.toggleSelectAll(in: section)
+                                            }
+                                        )
                                     }
-                                )
+                                }
                             }
                         }
+                        .padding(.bottom, viewModel.selectedCount > 0 ? 86 : 16)
                     }
                 }
-                .padding(.bottom, viewModel.selectedCount > 0 ? 86 : 16)
+                .coordinateSpace(name: "GalleryScroll")
+                .onPreferenceChange(VisibleCellFramesKey.self) { frames in
+                    hitTestStore.visibleFrames = frames
+                }
+                .simultaneousGesture(
+                    dragToSelectGesture(viewportHeight: scrollGeo.size.height)
+                )
+                .simultaneousGesture(gridPinchZoomGesture)
+                .onChange(of: edgeScrollDirection) { direction in
+                    updateEdgeAutoScrollTask(direction: direction, proxy: scrollProxy)
+                }
+                .onDisappear {
+                    edgeScrollTask?.cancel()
+                    edgeScrollTask = nil
+                }
             }
         }
     }
@@ -260,28 +297,36 @@ struct GalleryView: View {
     private func sectionContent(for section: MediaSection) -> some View {
         switch viewModel.displayMode {
         case .grid:
-            LazyVGrid(columns: gridColumns, spacing: 3) {
+            let spacing: CGFloat = (viewModel.gridDensity == .three) ? 3 : 2
+            let targetSize = viewModel.gridDensity.thumbnailSize
+            LazyVGrid(columns: gridColumns, spacing: spacing) {
                 ForEach(section.items) { item in
                     MediaGridCellView(
                         item: item,
                         isSelected: viewModel.isSelected(item),
-                        isSelectionMode: viewModel.isSelectionMode,
-                        targetSize: gridTargetSize,
+                        isSelectionMode: isActiveSelectionInteraction,
+                        gridDensity: viewModel.gridDensity,
+                        targetSize: targetSize,
                         loadThumbnail: viewModel.loadThumbnail,
                         cancelRequest: viewModel.cancelThumbnailRequest,
                         onTap: {
-                            viewModel.toggleSelection(for: item)
+                            handleItemTap(item)
+                        },
+                        onLongPress: {
+                            handleItemLongPress(item)
                         },
                         onPreview: {
                             previewingItem = item
                         }
                     )
+                    .id(item.id)
                     .onAppear {
-                        preheatItems(in: section, around: item, targetSize: gridTargetSize)
+                        preheatItems(in: section, around: item, targetSize: targetSize)
                     }
                 }
             }
-            .padding(.horizontal, 3)
+            .animation(.spring(response: 0.28, dampingFraction: 0.84), value: viewModel.gridDensity)
+            .padding(.horizontal, spacing)
             .padding(.top, 4)
             .padding(.bottom, 10)
 
@@ -291,17 +336,21 @@ struct GalleryView: View {
                     MediaDetailedRowView(
                         item: item,
                         isSelected: viewModel.isSelected(item),
-                        isSelectionMode: viewModel.isSelectionMode,
+                        isSelectionMode: isActiveSelectionInteraction,
                         thumbnailSize: listThumbnailSize,
                         loadThumbnail: viewModel.loadThumbnail,
                         cancelRequest: viewModel.cancelThumbnailRequest,
                         onTap: {
-                            viewModel.toggleSelection(for: item)
+                            handleItemTap(item)
+                        },
+                        onLongPress: {
+                            handleItemLongPress(item)
                         },
                         onPreview: {
                             previewingItem = item
                         }
                     )
+                    .id(item.id)
                     .onAppear {
                         preheatItems(in: section, around: item, targetSize: listThumbnailSize)
                     }
@@ -312,17 +361,200 @@ struct GalleryView: View {
         }
     }
 
-    private var displayModeToggleButton: some View {
-        Button {
-            UISelectionFeedbackGenerator().selectionChanged()
-            viewModel.displayMode = (viewModel.displayMode == .grid) ? .list : .grid
+    // MARK: - Toolbar Controls
+
+    private var displayDensityMenu: some View {
+        Menu {
+            ForEach(GridDensity.allCases) { density in
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        viewModel.displayMode = .grid
+                        viewModel.setGridDensity(density)
+                    }
+                } label: {
+                    if viewModel.displayMode == .grid && viewModel.gridDensity == density {
+                        Label(density.title, systemImage: "checkmark")
+                    } else {
+                        Label(density.title, systemImage: "square.grid.3x3")
+                    }
+                }
+            }
+
+            Divider()
+
+            Button {
+                UISelectionFeedbackGenerator().selectionChanged()
+                viewModel.displayMode = .list
+            } label: {
+                if viewModel.displayMode == .list {
+                    Label("Daftar Detail", systemImage: "checkmark")
+                } else {
+                    Label("Daftar Detail", systemImage: "list.bullet")
+                }
+            }
         } label: {
-            Image(systemName: viewModel.displayMode == .grid ? "list.bullet" : "square.grid.3x3")
+            Image(systemName: viewModel.displayMode == .grid ? "square.grid.3x3" : "list.bullet")
                 .foregroundColor(Color(UIColor.systemBlue))
         }
-        .accessibilityLabel(
-            viewModel.displayMode == .grid ? "Tampilan Daftar Detail" : "Tampilan Grid 3 Kolom"
-        )
+        .accessibilityLabel("Tata Letak Galeri")
+    }
+
+    // MARK: - Interaction Handlers
+
+    private func handleItemTap(_ item: MediaItem) {
+        if isActiveSelectionInteraction {
+            viewModel.toggleSelection(for: item)
+        } else {
+            previewingItem = item
+        }
+    }
+
+    private func handleItemLongPress(_ item: MediaItem) {
+        if isActiveSelectionInteraction {
+            previewingItem = item
+        } else {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                viewModel.enterSelectionMode(selecting: item)
+            }
+        }
+    }
+
+    private var visuallyOrderedItems: [MediaItem] {
+        if viewModel.sections.count <= 1 {
+            return viewModel.sections.first?.items ?? viewModel.filteredItems
+        }
+        return viewModel.sections.flatMap(\.items)
+    }
+
+    private func dragToSelectGesture(viewportHeight: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .named("GalleryScroll"))
+            .onChanged { value in
+                guard viewModel.displayMode == .grid && isActiveSelectionInteraction else { return }
+
+                let ordered = visuallyOrderedItems
+                if !hitTestStore.isDraggingSelection {
+                    let dx = abs(value.translation.width)
+                    let dy = abs(value.translation.height)
+                    // Require horizontal/diagonal intent so vertical scrolling remains undisturbed.
+                    guard dx > dy * 1.1 else { return }
+                    guard let startID = hitTestStore.itemID(at: value.startLocation),
+                          let startIndex = ordered.firstIndex(where: { $0.id == startID }) else {
+                        return
+                    }
+
+                    let startItem = ordered[startIndex]
+                    hitTestStore.isDraggingSelection = true
+                    hitTestStore.targetSelectionValue = !viewModel.isSelected(startItem)
+                    hitTestStore.lastHitIndex = startIndex
+                    viewModel.setSelection(hitTestStore.targetSelectionValue, for: startItem)
+                }
+
+                guard hitTestStore.isDraggingSelection else { return }
+                hitTestStore.lastDragPoint = value.location
+                applyDragHit(at: value.location, in: ordered)
+
+                let edgeZone: CGFloat = 68
+                if value.location.y < edgeZone {
+                    edgeScrollDirection = -1
+                } else if value.location.y > max(edgeZone, viewportHeight - edgeZone) {
+                    edgeScrollDirection = 1
+                } else {
+                    edgeScrollDirection = 0
+                }
+            }
+            .onEnded { _ in
+                hitTestStore.resetDrag()
+                edgeScrollDirection = 0
+            }
+    }
+
+    private func applyDragHit(at point: CGPoint, in ordered: [MediaItem]) {
+        guard let hitID = hitTestStore.itemID(at: point),
+              let hitIndex = ordered.firstIndex(where: { $0.id == hitID }) else {
+            return
+        }
+
+        let previousIndex = hitTestStore.lastHitIndex ?? hitIndex
+        let lower = min(previousIndex, hitIndex)
+        let upper = max(previousIndex, hitIndex)
+
+        for idx in lower...upper {
+            let item = ordered[idx]
+            viewModel.setSelection(hitTestStore.targetSelectionValue, for: item)
+        }
+        hitTestStore.lastHitIndex = hitIndex
+    }
+
+    private func updateEdgeAutoScrollTask(direction: Int, proxy: ScrollViewProxy) {
+        edgeScrollTask?.cancel()
+        edgeScrollTask = nil
+        guard direction != 0 else { return }
+
+        edgeScrollTask = Task { @MainActor in
+            while !Task.isCancelled && hitTestStore.isDraggingSelection && edgeScrollDirection != 0 {
+                handleEdgeAutoScroll(proxy: proxy)
+                try? await Task.sleep(nanoseconds: 160_000_000)
+            }
+        }
+    }
+
+    private func handleEdgeAutoScroll(proxy: ScrollViewProxy) {
+        let ordered = visuallyOrderedItems
+        guard hitTestStore.isDraggingSelection,
+              edgeScrollDirection != 0,
+              !ordered.isEmpty,
+              let lastIdx = hitTestStore.lastHitIndex else {
+            return
+        }
+
+        let step = viewModel.gridDensity.rawValue
+        let targetIndex: Int
+        if edgeScrollDirection < 0 {
+            targetIndex = max(0, lastIdx - step)
+        } else {
+            targetIndex = min(ordered.count - 1, lastIdx + step)
+        }
+
+        guard targetIndex != lastIdx else { return }
+
+        let targetItem = ordered[targetIndex]
+        withAnimation(.linear(duration: 0.14)) {
+            proxy.scrollTo(targetItem.id, anchor: edgeScrollDirection < 0 ? .top : .bottom)
+        }
+
+        let lower = min(lastIdx, targetIndex)
+        let upper = max(lastIdx, targetIndex)
+        for idx in lower...upper {
+            viewModel.setSelection(hitTestStore.targetSelectionValue, for: ordered[idx])
+        }
+        hitTestStore.lastHitIndex = targetIndex
+    }
+
+    private var gridPinchZoomGesture: some Gesture {
+        MagnificationGesture()
+            .onChanged { scale in
+                guard viewModel.displayMode == .grid, !hasTriggeredPinchStep else { return }
+                if scale > 1.22 {
+                    let zoomed = viewModel.gridDensity.zoomedIn()
+                    if zoomed != viewModel.gridDensity {
+                        hasTriggeredPinchStep = true
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            viewModel.setGridDensity(zoomed)
+                        }
+                    }
+                } else if scale < 0.80 {
+                    let zoomed = viewModel.gridDensity.zoomedOut()
+                    if zoomed != viewModel.gridDensity {
+                        hasTriggeredPinchStep = true
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            viewModel.setGridDensity(zoomed)
+                        }
+                    }
+                }
+            }
+            .onEnded { _ in
+                hasTriggeredPinchStep = false
+            }
     }
 
     private func preheatItems(in section: MediaSection, around item: MediaItem, targetSize: CGSize) {
@@ -346,7 +578,7 @@ private struct ScanControlToolbarButton: View {
     let onFullRescan: () -> Void
 
     var body: some View {
-        if scanProgress.phase.isScanning {
+        if scanProgress.phase.isScanning && !scanProgress.isBackgroundDeltaSync {
             Button(action: onCancel) {
                 Image(systemName: "xmark.circle")
                     .foregroundColor(Color(UIColor.systemBlue))

@@ -273,6 +273,140 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.scannedItemCount, 2)
         XCTAssertEqual(viewModel.items.count, 1)
     }
+
+    func testInstantCacheHydrationAndDeltaSync() async {
+        let mockService = MockPhotoLibraryService(initialState: .authorized)
+        let cachedPhoto = MediaItem(id: "cached-1", kind: .photo, fileSize: 3_000_000, isLocallyAvailable: true)
+        let deletedPhoto = MediaItem(id: "deleted-2", kind: .screenshot, fileSize: 2_000_000, isLocallyAvailable: true)
+        let addedVideo = MediaItem(id: "new-3", kind: .video, fileSize: 150_000_000, isLocallyAvailable: true, duration: 40)
+
+        mockService.cachedItemsToReturn = [cachedPhoto, deletedPhoto]
+        mockService.scanDelayNanoseconds = 180_000_000
+        mockService.snapshotsToEmit = [
+            LibraryScanSnapshot(
+                items: [],
+                scannedCount: 1,
+                totalCount: 2,
+                totalBytes: 3_000_000,
+                localBytes: 3_000_000,
+                isCompleted: false,
+                includesItemList: false,
+                statusMessage: "Menyinkronkan..."
+            ),
+            LibraryScanSnapshot(
+                items: [cachedPhoto, addedVideo],
+                scannedCount: 2,
+                totalCount: 2,
+                totalBytes: 153_000_000,
+                localBytes: 153_000_000,
+                isCompleted: true,
+                includesItemList: true
+            )
+        ]
+
+        let viewModel = GalleryViewModel(
+            photoService: mockService,
+            thumbnailLoader: MockThumbnailCache()
+        )
+
+        viewModel.hydrateFromCacheAndSync()
+        try? await Task.sleep(nanoseconds: 60_000_000)
+
+        // Hydrated immediately from cache while quiet delta sync runs in background
+        XCTAssertEqual(viewModel.items.map(\.id), ["cached-1", "deleted-2"])
+        XCTAssertEqual(viewModel.totalScannedBytes, 5_000_000)
+        XCTAssertTrue(viewModel.scanProgressState.isBackgroundDeltaSync)
+
+        try? await Task.sleep(nanoseconds: 220_000_000)
+
+        // Reconciled delta: deleted-2 removed, new-3 added, background sync cleared
+        XCTAssertEqual(viewModel.items.map(\.id), ["cached-1", "new-3"])
+        XCTAssertEqual(viewModel.totalScannedBytes, 153_000_000)
+        XCTAssertFalse(viewModel.scanProgressState.isBackgroundDeltaSync)
+        XCTAssertEqual(viewModel.scanPhase, .completed)
+    }
+
+    func testScanMetadataCacheRoundTrip() throws {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("test_scan_cache_\(UUID().uuidString).plist")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let cache = ScanMetadataCache(cacheURL: tempURL)
+        let record1 = CachedMediaRecord(
+            id: "asset-1",
+            kindRawValue: MediaKind.livePhoto.rawValue,
+            fileSize: 6_400_000,
+            isLocallyAvailable: true,
+            creationTimestamp: 1_700_000_000,
+            modificationTimestamp: 1_700_000_100,
+            pixelWidth: 4032,
+            pixelHeight: 3024,
+            duration: 0,
+            isFavorite: true,
+            resourceCount: 2,
+            lastAvailabilityCheckTimestamp: 1_700_001_000
+        )
+        let record2 = CachedMediaRecord(
+            id: "asset-2",
+            kindRawValue: MediaKind.screenRecording.rawValue,
+            fileSize: 80_000_000,
+            isLocallyAvailable: false,
+            creationTimestamp: 1_700_002_000,
+            modificationTimestamp: 1_700_002_100,
+            pixelWidth: 1080,
+            pixelHeight: 1920,
+            duration: 35.5,
+            isFavorite: false,
+            resourceCount: 1,
+            lastAvailabilityCheckTimestamp: 1_700_002_500
+        )
+
+        cache.saveOrderedRecords([record1, record2])
+        Thread.sleep(forTimeInterval: 0.15)
+
+        let loaded = cache.loadOrderedRecords()
+        XCTAssertEqual(loaded, [record1, record2])
+
+        let hydratedItem = loaded[0].toMediaItem()
+        XCTAssertEqual(hydratedItem.id, "asset-1")
+        XCTAssertEqual(hydratedItem.kind, .livePhoto)
+        XCTAssertEqual(hydratedItem.fileSize, 6_400_000)
+        XCTAssertEqual(hydratedItem.resourceCount, 2)
+        XCTAssertTrue(hydratedItem.isFavorite)
+
+        cache.removeRecords(for: ["asset-1"])
+        Thread.sleep(forTimeInterval: 0.15)
+
+        let remaining = cache.loadOrderedRecords()
+        XCTAssertEqual(remaining.map(\.id), ["asset-2"])
+    }
+
+    func testGridDensityAndDragSelectionHelpers() {
+        XCTAssertEqual(GridDensity.three.zoomedOut(), .four)
+        XCTAssertEqual(GridDensity.four.zoomedOut(), .five)
+        XCTAssertEqual(GridDensity.five.zoomedOut(), .five)
+        XCTAssertEqual(GridDensity.five.zoomedIn(), .four)
+        XCTAssertEqual(GridDensity.four.zoomedIn(), .three)
+
+        let viewModel = GalleryViewModel(
+            photoService: MockPhotoLibraryService(initialState: .authorized),
+            thumbnailLoader: MockThumbnailCache()
+        )
+
+        let item1 = MediaItem(id: "d1", kind: .photo, fileSize: 1_000_000, isLocallyAvailable: true)
+        let item2 = MediaItem(id: "d2", kind: .photo, fileSize: 2_000_000, isLocallyAvailable: true)
+
+        viewModel.enterSelectionMode(selecting: item1)
+        XCTAssertTrue(viewModel.isSelectionMode)
+        XCTAssertTrue(viewModel.isSelected(item1))
+
+        XCTAssertTrue(viewModel.setSelection(true, for: item2))
+        XCTAssertFalse(viewModel.setSelection(true, for: item2))
+        XCTAssertTrue(viewModel.isSelected(item2))
+
+        XCTAssertTrue(viewModel.setSelection(false, for: item1))
+        XCTAssertFalse(viewModel.isSelected(item1))
+    }
 }
 
 // MARK: - Test Doubles
@@ -280,6 +414,7 @@ final class GalleryViewModelTests: XCTestCase {
 private final class MockPhotoLibraryService: PhotoLibraryServicing {
     var currentState: PhotoAuthorizationState
     var requestedState: PhotoAuthorizationState = .authorized
+    var cachedItemsToReturn: [MediaItem] = []
     var snapshotsToEmit: [LibraryScanSnapshot] = []
     var scanCallCount = 0
     var scanDelayNanoseconds: UInt64 = 0
@@ -295,6 +430,14 @@ private final class MockPhotoLibraryService: PhotoLibraryServicing {
     func requestAuthorization() async -> PhotoAuthorizationState {
         currentState = requestedState
         return requestedState
+    }
+
+    func loadCachedItems() async -> [MediaItem] {
+        cachedItemsToReturn
+    }
+
+    func resolveAsset(for localIdentifier: String) -> PHAsset? {
+        nil
     }
 
     func scanLibrary(ignoreCache: Bool) -> AsyncThrowingStream<LibraryScanSnapshot, Error> {
