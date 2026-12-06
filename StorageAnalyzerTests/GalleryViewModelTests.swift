@@ -705,7 +705,6 @@ final class GalleryViewModelTests: XCTestCase {
             blurryIDs: ["blur"]
         )
         cache.saveSnapshot(snap)
-        try await Task.sleep(nanoseconds: 150_000_000)
         XCTAssertEqual(cache.loadSnapshot(), snap)
 
         // End-to-end ViewModel integration with sensitivity toggle & Best Shot swap

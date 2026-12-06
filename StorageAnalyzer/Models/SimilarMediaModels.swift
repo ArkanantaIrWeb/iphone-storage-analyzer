@@ -389,16 +389,18 @@ final class SimilarAnalysisCache: @unchecked Sendable {
     }
 
     func loadSnapshot() -> CachedSimilarSnapshot? {
-        guard let cacheURL = cacheURL,
-              let data = try? Data(contentsOf: cacheURL) else {
-            return nil
+        ioQueue.sync {
+            guard let cacheURL = cacheURL,
+                  let data = try? Data(contentsOf: cacheURL) else {
+                return nil
+            }
+            let decoder = PropertyListDecoder()
+            guard let snapshot = try? decoder.decode(CachedSimilarSnapshot.self, from: data),
+                  snapshot.version == Self.currentVersion else {
+                return nil
+            }
+            return snapshot
         }
-        let decoder = PropertyListDecoder()
-        guard let snapshot = try? decoder.decode(CachedSimilarSnapshot.self, from: data),
-              snapshot.version == Self.currentVersion else {
-            return nil
-        }
-        return snapshot
     }
 
     func saveSnapshot(_ snapshot: CachedSimilarSnapshot) {
