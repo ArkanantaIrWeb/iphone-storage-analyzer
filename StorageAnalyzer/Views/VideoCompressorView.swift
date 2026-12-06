@@ -169,8 +169,8 @@ struct VideoCompressionDetailView: View {
         .navigationTitle("Kompres Video")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if isPresentedModally {
-                ToolbarItem(placement: .navigationBarLeading) {
+            ToolbarItem(placement: .navigationBarLeading) {
+                if isPresentedModally {
                     Button("Tutup") {
                         viewModel.cancelVideoCompression()
                         dismiss()
