@@ -9,14 +9,6 @@ struct ReviewBasketSheetView: View {
 
     private let thumbnailSize = CGSize(width: 52, height: 52)
 
-    private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = .current
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter
-    }()
-
     init(viewModel: GalleryViewModel) {
         self.viewModel = viewModel
         _basketItems = State(initialValue: viewModel.selectedItemsSortedBySize)
@@ -99,7 +91,7 @@ struct ReviewBasketSheetView: View {
 
                                 HStack(spacing: 6) {
                                     if let date = item.creationDate {
-                                        Text(Self.dateFormatter.string(from: date))
+                                        Text(L10n.formatDate(date, dateStyle: .medium, timeStyle: .none))
                                             .font(.system(size: 12))
                                             .foregroundColor(.secondary)
                                     }

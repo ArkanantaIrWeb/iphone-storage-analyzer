@@ -21,14 +21,21 @@ extension MediaKind {
     }
 }
 
-/// Native iPhone-Storage-style horizontal segmented bar and legend with VoiceOver summary.
+/// Native iPhone-Storage-style horizontal segmented bar and multi-row legend showing every category cleanly.
 struct StorageSegmentedBarView: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
     let segments: [StorageSegment]
     let barHeight: CGFloat
 
     init(segments: [StorageSegment], barHeight: CGFloat = 14) {
         self.segments = segments
         self.barHeight = barHeight
+    }
+
+    private var legendColumns: [GridItem] {
+        let count = (horizontalSizeClass == .regular) ? 3 : 2
+        return Array(repeating: GridItem(.flexible(), spacing: 14), count: count)
     }
 
     private var barAccessibilityValue: String {
@@ -40,7 +47,7 @@ struct StorageSegmentedBarView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             GeometryReader { geometry in
                 let totalWidth = max(0, geometry.size.width)
                 let gapCount = max(0, segments.count - 1)
@@ -69,25 +76,28 @@ struct StorageSegmentedBarView: View {
             .accessibilityValue(barAccessibilityValue)
 
             if !segments.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 14) {
-                        ForEach(segments) { segment in
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(segment.kind.storageBarColor)
-                                    .frame(width: 8, height: 8)
-                                    .accessibilityHidden(true)
+                LazyVGrid(columns: legendColumns, alignment: .leading, spacing: 8) {
+                    ForEach(segments) { segment in
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(segment.kind.storageBarColor)
+                                .frame(width: 8, height: 8)
+                                .accessibilityHidden(true)
 
-                                Text(segment.kind.displayName)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                            Text(segment.kind.displayName)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
 
-                                Text(segment.formattedSize)
-                                    .font(.caption.bold().monospacedDigit())
-                                    .foregroundStyle(.primary)
-                            }
-                            .accessibilityElement(children: .combine)
+                            Spacer(minLength: 4)
+
+                            Text(segment.formattedSize)
+                                .font(.caption.bold().monospacedDigit())
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
                         }
+                        .accessibilityElement(children: .combine)
                     }
                 }
             }

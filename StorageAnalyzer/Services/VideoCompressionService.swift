@@ -43,6 +43,11 @@ final class VideoCompressionService: VideoCompressionServicing {
         qos: .userInitiated
     )
 
+    private struct ExportAttempt {
+        let presetName: String
+        let videoComposition: AVMutableVideoComposition?
+    }
+
     func compressVideo(
         item: MediaItem,
         asset: PHAsset?,
@@ -71,7 +76,8 @@ final class VideoCompressionService: VideoCompressionServicing {
             )
 
             let videoOptions = PHVideoRequestOptions()
-            videoOptions.deliveryMode = .highQualityFormat
+            // `.automatic` delivers compatible playable/exportable AVAssets reliably, including iCloud & edited videos.
+            videoOptions.deliveryMode = .automatic
             videoOptions.isNetworkAccessAllowed = true
             videoOptions.progressHandler = { progress, _, _, _ in
                 guard !control.isCancelled else { return }
@@ -105,139 +111,28 @@ final class VideoCompressionService: VideoCompressionServicing {
                             return
                         }
 
-                        let config = Self.selectExportConfiguration(
+                        let attempts = Self.buildExportAttempts(
                             for: avAsset,
                             videoTrack: tracks?.first,
                             preset: preset
                         )
 
-                        guard let exportSession = AVAssetExportSession(
-                            asset: avAsset,
-                            presetName: config.presetName
-                        ) else {
+                        guard !attempts.isEmpty else {
                             continuation.finish(throwing: VideoCompressionError.exportSessionUnavailable)
                             return
                         }
 
-                        let fileType: AVFileType = exportSession.supportedFileTypes.contains(.mp4) ? .mp4 : .mov
-                        let fileExtension = (fileType == .mp4) ? "mp4" : "mov"
-                        let outputURL = FileManager.default.temporaryDirectory
-                            .appendingPathComponent("compressed_\(UUID().uuidString).\(fileExtension)")
-
-                        try? FileManager.default.removeItem(at: outputURL)
-
-                        exportSession.outputURL = outputURL
-                        exportSession.outputFileType = fileType
-                        exportSession.shouldOptimizeForNetworkUse = true
-                        if let composition = config.videoComposition {
-                            exportSession.videoComposition = composition
-                        }
-
-                        control.setExport(session: exportSession, tempURL: outputURL)
-
-                        if control.isCancelled {
-                            try? FileManager.default.removeItem(at: outputURL)
-                            continuation.finish(throwing: CancellationError())
-                            return
-                        }
-
-                        // Poll `exportSession.progress` safely on background GCD timer.
-                        let progressTimer = DispatchSource.makeTimerSource(queue: queue)
-                        progressTimer.schedule(deadline: .now() + 0.1, repeating: 0.12)
-                        progressTimer.setEventHandler {
-                            if control.isCancelled {
-                                progressTimer.cancel()
-                                return
-                            }
-                            let rawProgress = Double(exportSession.progress)
-                            let mapped = 0.20 + (rawProgress * 0.72)
-                            continuation.yield(
-                                VideoCompressionUpdate(
-                                    progress: min(0.92, max(0.20, mapped)),
-                                    statusMessage: L10n.format("compress.progress_pct", Int((rawProgress * 100).rounded())),
-                                    result: nil,
-                                    isCompleted: false
-                                )
-                            )
-                        }
-                        progressTimer.resume()
-
-                        exportSession.exportAsynchronously {
-                            progressTimer.cancel()
-
-                            queue.async {
-                                defer {
-                                    try? FileManager.default.removeItem(at: outputURL)
-                                }
-
-                                if control.isCancelled || exportSession.status == .cancelled {
-                                    continuation.finish(throwing: CancellationError())
-                                    return
-                                }
-
-                                guard exportSession.status == .completed else {
-                                    let message = exportSession.error?.localizedDescription ?? L10n.tr("compress.error.export")
-                                    continuation.finish(throwing: VideoCompressionError.exportFailed(message))
-                                    return
-                                }
-
-                                continuation.yield(
-                                    VideoCompressionUpdate(
-                                        progress: 0.95,
-                                        statusMessage: L10n.tr("compress.saving_metadata"),
-                                        result: nil,
-                                        isCompleted: false
-                                    )
-                                )
-
-                                let compressedFileBytes = Self.measureFileSize(at: outputURL)
-
-                                do {
-                                    let savedAsset = try Self.saveCompressedVideoPreservingMetadata(
-                                        at: outputURL,
-                                        matching: asset
-                                    )
-
-                                    let resourceBytes = Self.measureAssetResourcesBytes(for: savedAsset)
-                                    let verifiedBytes = resourceBytes > 0 ? resourceBytes : compressedFileBytes
-
-                                    let compressedItem = MediaItem(
-                                        id: savedAsset.localIdentifier,
-                                        asset: savedAsset,
-                                        kind: item.kind,
-                                        fileSize: verifiedBytes,
-                                        isLocallyAvailable: true,
-                                        creationDate: savedAsset.creationDate ?? asset.creationDate,
-                                        modificationDate: savedAsset.modificationDate,
-                                        pixelWidth: savedAsset.pixelWidth > 0 ? savedAsset.pixelWidth : item.pixelWidth,
-                                        pixelHeight: savedAsset.pixelHeight > 0 ? savedAsset.pixelHeight : item.pixelHeight,
-                                        duration: savedAsset.duration > 0 ? savedAsset.duration : item.duration,
-                                        isFavorite: savedAsset.isFavorite,
-                                        resourceCount: 1
-                                    )
-
-                                    let result = VideoCompressionResult(
-                                        originalItem: item,
-                                        compressedItem: compressedItem,
-                                        preset: preset,
-                                        originalBytes: item.fileSize,
-                                        compressedBytes: verifiedBytes
-                                    )
-
-                                    continuation.yield(
-                                        VideoCompressionUpdate(
-                                            progress: 1.0,
-                                            statusMessage: L10n.tr("compress.completed_status"),
-                                            result: result,
-                                            isCompleted: true
-                                        )
-                                    )
-                                    continuation.finish()
-                                } catch {
-                                    continuation.finish(throwing: error)
-                                }
-                            }
-                        }
+                        Self.runExportAttempt(
+                            index: 0,
+                            attempts: attempts,
+                            avAsset: avAsset,
+                            originalItem: item,
+                            originalAsset: asset,
+                            preset: preset,
+                            control: control,
+                            queue: queue,
+                            continuation: continuation
+                        )
                     }
                 }
             }
@@ -246,45 +141,231 @@ final class VideoCompressionService: VideoCompressionServicing {
         }
     }
 
+    // MARK: - Sequential Fallback Export Runner
+
+    private static func runExportAttempt(
+        index: Int,
+        attempts: [ExportAttempt],
+        avAsset: AVAsset,
+        originalItem: MediaItem,
+        originalAsset: PHAsset,
+        preset: VideoCompressionPreset,
+        control: CompressionControlBox,
+        queue: DispatchQueue,
+        continuation: AsyncThrowingStream<VideoCompressionUpdate, Error>.Continuation
+    ) {
+        if control.isCancelled {
+            continuation.finish(throwing: CancellationError())
+            return
+        }
+
+        let attempt = attempts[index]
+        guard let exportSession = AVAssetExportSession(
+            asset: avAsset,
+            presetName: attempt.presetName
+        ) else {
+            if index + 1 < attempts.count {
+                runExportAttempt(
+                    index: index + 1,
+                    attempts: attempts,
+                    avAsset: avAsset,
+                    originalItem: originalItem,
+                    originalAsset: originalAsset,
+                    preset: preset,
+                    control: control,
+                    queue: queue,
+                    continuation: continuation
+                )
+            } else {
+                continuation.finish(throwing: VideoCompressionError.exportSessionUnavailable)
+            }
+            return
+        }
+
+        // Prefer QuickTime `.mov` first so HDR/Dolby Vision, LPCM/AAC, & multi-track iPhone videos export cleanly without -11838.
+        let fileType: AVFileType = exportSession.supportedFileTypes.contains(.mov)
+            ? .mov
+            : (exportSession.supportedFileTypes.first ?? .mp4)
+        let fileExtension = (fileType == .mp4) ? "mp4" : "mov"
+        let outputURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("compressed_\(UUID().uuidString).\(fileExtension)")
+
+        try? FileManager.default.removeItem(at: outputURL)
+
+        exportSession.outputURL = outputURL
+        exportSession.outputFileType = fileType
+        exportSession.shouldOptimizeForNetworkUse = false
+        if let composition = attempt.videoComposition {
+            exportSession.videoComposition = composition
+        }
+
+        control.setExport(session: exportSession, tempURL: outputURL)
+
+        if control.isCancelled {
+            try? FileManager.default.removeItem(at: outputURL)
+            continuation.finish(throwing: CancellationError())
+            return
+        }
+
+        let progressTimer = DispatchSource.makeTimerSource(queue: queue)
+        progressTimer.schedule(deadline: .now() + 0.1, repeating: 0.12)
+        progressTimer.setEventHandler {
+            if control.isCancelled {
+                progressTimer.cancel()
+                return
+            }
+            let rawProgress = Double(exportSession.progress)
+            let mapped = 0.20 + (rawProgress * 0.72)
+            continuation.yield(
+                VideoCompressionUpdate(
+                    progress: min(0.92, max(0.20, mapped)),
+                    statusMessage: L10n.format("compress.progress_pct", Int((rawProgress * 100).rounded())),
+                    result: nil,
+                    isCompleted: false
+                )
+            )
+        }
+        progressTimer.resume()
+
+        exportSession.exportAsynchronously {
+            progressTimer.cancel()
+
+            queue.async {
+                if control.isCancelled || exportSession.status == .cancelled {
+                    try? FileManager.default.removeItem(at: outputURL)
+                    continuation.finish(throwing: CancellationError())
+                    return
+                }
+
+                if exportSession.status != .completed {
+                    try? FileManager.default.removeItem(at: outputURL)
+
+                    // Automatically fall back to a hardware preset without custom videoComposition if the asset rejects it.
+                    if index + 1 < attempts.count {
+                        runExportAttempt(
+                            index: index + 1,
+                            attempts: attempts,
+                            avAsset: avAsset,
+                            originalItem: originalItem,
+                            originalAsset: originalAsset,
+                            preset: preset,
+                            control: control,
+                            queue: queue,
+                            continuation: continuation
+                        )
+                        return
+                    }
+
+                    let message = exportSession.error?.localizedDescription ?? L10n.tr("compress.error.export")
+                    continuation.finish(throwing: VideoCompressionError.exportFailed(message))
+                    return
+                }
+
+                defer {
+                    try? FileManager.default.removeItem(at: outputURL)
+                }
+
+                continuation.yield(
+                    VideoCompressionUpdate(
+                        progress: 0.95,
+                        statusMessage: L10n.tr("compress.saving_metadata"),
+                        result: nil,
+                        isCompleted: false
+                    )
+                )
+
+                let compressedFileBytes = Self.measureFileSize(at: outputURL)
+
+                do {
+                    let savedAsset = try Self.saveCompressedVideoPreservingMetadata(
+                        at: outputURL,
+                        matching: originalAsset
+                    )
+
+                    let resourceBytes = Self.measureAssetResourcesBytes(for: savedAsset)
+                    let verifiedBytes = resourceBytes > 0 ? resourceBytes : compressedFileBytes
+
+                    let compressedItem = MediaItem(
+                        id: savedAsset.localIdentifier,
+                        asset: savedAsset,
+                        kind: originalItem.kind,
+                        fileSize: verifiedBytes,
+                        isLocallyAvailable: true,
+                        creationDate: savedAsset.creationDate ?? originalAsset.creationDate,
+                        modificationDate: savedAsset.modificationDate,
+                        pixelWidth: savedAsset.pixelWidth > 0 ? savedAsset.pixelWidth : originalItem.pixelWidth,
+                        pixelHeight: savedAsset.pixelHeight > 0 ? savedAsset.pixelHeight : originalItem.pixelHeight,
+                        duration: savedAsset.duration > 0 ? savedAsset.duration : originalItem.duration,
+                        isFavorite: savedAsset.isFavorite,
+                        resourceCount: 1
+                    )
+
+                    let result = VideoCompressionResult(
+                        originalItem: originalItem,
+                        compressedItem: compressedItem,
+                        preset: preset,
+                        originalBytes: originalItem.fileSize,
+                        compressedBytes: verifiedBytes
+                    )
+
+                    continuation.yield(
+                        VideoCompressionUpdate(
+                            progress: 1.0,
+                            statusMessage: L10n.tr("compress.completed_status"),
+                            result: result,
+                            isCompleted: true
+                        )
+                    )
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+        }
+    }
+
     // MARK: - Helpers
 
-    private static func selectExportConfiguration(
+    private static func buildExportAttempts(
         for avAsset: AVAsset,
         videoTrack: AVAssetTrack?,
         preset: VideoCompressionPreset
-    ) -> (presetName: String, videoComposition: AVMutableVideoComposition?) {
+    ) -> [ExportAttempt] {
         let compatible = Set(AVAssetExportSession.exportPresets(compatibleWith: avAsset))
+        let isCompositeAsset = avAsset is AVComposition
+        var attempts: [ExportAttempt] = []
+
+        func appendIfCompatible(_ presetName: String, composition: AVMutableVideoComposition? = nil) {
+            guard compatible.contains(presetName) else { return }
+            attempts.append(ExportAttempt(presetName: presetName, videoComposition: composition))
+        }
 
         switch preset {
         case .maxSavings720p:
-            if compatible.contains(AVAssetExportPresetHEVCHighestQuality) {
-                let comp = makeScaledVideoComposition(for: avAsset, videoTrack: videoTrack, maxShortEdge: 720)
-                return (AVAssetExportPresetHEVCHighestQuality, comp)
+            if !isCompositeAsset,
+               compatible.contains(AVAssetExportPresetHEVCHighestQuality),
+               let comp = makeScaledVideoComposition(for: avAsset, videoTrack: videoTrack, maxShortEdge: 720) {
+                attempts.append(ExportAttempt(presetName: AVAssetExportPresetHEVCHighestQuality, videoComposition: comp))
             }
-            if compatible.contains(AVAssetExportPreset1280x720) {
-                return (AVAssetExportPreset1280x720, nil)
-            }
-            return (AVAssetExportPresetMediumQuality, nil)
+            appendIfCompatible(AVAssetExportPreset1280x720)
+            appendIfCompatible(AVAssetExportPresetHEVC1920x1080)
+            appendIfCompatible(AVAssetExportPresetMediumQuality)
 
         case .balanced1080p:
-            if compatible.contains(AVAssetExportPresetHEVC1920x1080) {
-                return (AVAssetExportPresetHEVC1920x1080, nil)
-            }
-            if compatible.contains(AVAssetExportPresetHEVCHighestQuality) {
-                let comp = makeScaledVideoComposition(for: avAsset, videoTrack: videoTrack, maxShortEdge: 1080)
-                return (AVAssetExportPresetHEVCHighestQuality, comp)
-            }
-            if compatible.contains(AVAssetExportPreset1920x1080) {
-                return (AVAssetExportPreset1920x1080, nil)
-            }
-            return (AVAssetExportPresetHighestQuality, nil)
+            appendIfCompatible(AVAssetExportPresetHEVC1920x1080)
+            appendIfCompatible(AVAssetExportPreset1920x1080)
+            appendIfCompatible(AVAssetExportPresetHEVCHighestQuality)
+            appendIfCompatible(AVAssetExportPresetMediumQuality)
 
         case .highQualityHEVC:
-            if compatible.contains(AVAssetExportPresetHEVCHighestQuality) {
-                return (AVAssetExportPresetHEVCHighestQuality, nil)
-            }
-            return (AVAssetExportPresetHighestQuality, nil)
+            appendIfCompatible(AVAssetExportPresetHEVCHighestQuality)
+            appendIfCompatible(AVAssetExportPresetHighestQuality)
         }
+
+        if attempts.isEmpty, let first = compatible.first {
+            attempts.append(ExportAttempt(presetName: first, videoComposition: nil))
+        }
+        return attempts
     }
 
     /// Creates an orientation-aware, aspect-preserving `AVMutableVideoComposition` capped at `maxShortEdge`
@@ -318,7 +399,11 @@ final class VideoCompressionService: VideoCompressionServicing {
         composition.frameDuration = CMTime(value: 1, timescale: max(1, clampedFPS))
 
         let instruction = AVMutableVideoCompositionInstruction()
-        instruction.timeRange = CMTimeRange(start: .zero, duration: avAsset.duration)
+        let trackDuration = track.timeRange.duration
+        let effectiveDuration = (trackDuration.isValid && trackDuration.seconds > 0)
+            ? trackDuration
+            : avAsset.duration
+        instruction.timeRange = CMTimeRange(start: .zero, duration: effectiveDuration)
 
         let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
         let normalizeOrigin = CGAffineTransform(

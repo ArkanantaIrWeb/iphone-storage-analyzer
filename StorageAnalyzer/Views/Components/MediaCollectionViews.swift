@@ -143,14 +143,6 @@ struct MediaDetailedRowView: View {
     let onTap: () -> Void
     let onLongPress: () -> Void
 
-    private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = .current
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter
-    }()
-
     var body: some View {
         HStack(spacing: 12) {
             if isSelectionMode || isSelected {
@@ -198,7 +190,7 @@ struct MediaDetailedRowView: View {
 
                 HStack(spacing: 6) {
                     if let date = item.creationDate {
-                        Text(Self.dateFormatter.string(from: date))
+                        Text(L10n.formatDate(date, dateStyle: .medium, timeStyle: .short))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

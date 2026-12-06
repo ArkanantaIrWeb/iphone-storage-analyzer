@@ -193,14 +193,6 @@ struct SwipeDeckView: View {
     private let swipeThreshold: CGFloat = 95
     private let cardTargetSize = CGSize(width: 720, height: 900)
 
-    private static let cardDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = .current
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter
-    }()
-
     private var activeItem: MediaItem? { remainingItems.first }
     private var nextItem: MediaItem? { remainingItems.dropFirst().first }
     private var thirdItem: MediaItem? { remainingItems.dropFirst(2).first }
@@ -304,6 +296,7 @@ struct SwipeDeckView: View {
             }
         }
         .frame(maxWidth: 460, maxHeight: .infinity)
+        .clipped()
         .onAppear {
             syncMemoryWindowAndVideo()
         }
@@ -394,7 +387,7 @@ struct SwipeDeckView: View {
 
     fileprivate static func formattedDate(for date: Date?) -> String? {
         guard let date = date else { return nil }
-        return cardDateFormatter.string(from: date)
+        return L10n.formatDate(date, dateStyle: .medium, timeStyle: .none)
     }
 }
 

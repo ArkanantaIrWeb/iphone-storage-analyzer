@@ -318,22 +318,27 @@
 "about.title" = "About & Privacy";
 "about.version" = "Version %@";
 "about.tagline" = "Crafted by an indie developer focused on speed and privacy.";
-"about.promise.section" = "Free & Privacy Promise";
-"about.promise.headline" = "100% Free, No Subscription • No Ads • 100% Processed on Your iPhone • Zero External Servers";
-"about.promise.offline_title" = "100% Offline & On-Device";
-"about.promise.offline_sub" = "All size inspection, Vision AI, and HEVC compression run locally on your iPhone.";
-"about.promise.free_title" = "Free Forever Without Paywalls";
-"about.promise.free_sub" = "No daily limits, no hidden subscriptions, and zero ads or trackers.";
+"about.promise.section" = "Privacy & Free Forever";
+"about.promise.offline_title" = "100% On-Device Processing";
+"about.promise.offline_sub" = "Photos & videos are analyzed locally on your iPhone — zero servers.";
+"about.promise.free_title" = "Free Forever Without Ads";
+"about.promise.free_sub" = "No subscriptions, no daily limits, and no trackers.";
 "about.promise.safe_title" = "Protected by Recently Deleted";
-"about.promise.safe_sub" = "Deletions always use iOS system confirmation and remain recoverable for 30 days in Photos.";
+"about.promise.safe_sub" = "Deletions require iOS confirmation and stay recoverable for 30 days.";
 "about.settings.section" = "Quick Settings";
 "about.settings.grid_density" = "Default Grid Density";
 "about.settings.similarity" = "Similar Photo Sensitivity";
 "about.settings.clear_cache" = "Clear Scan Cache";
 "about.settings.cache_cleared" = "Cache cleared — rescanning library…";
+"about.developer.section" = "Developer";
+"about.developer.creator" = "Created by";
+"about.developer.instagram" = "Instagram";
 "about.share.section" = "Share";
 "about.share.cta" = "Share Milestone (%@)";
 "about.a11y.open" = "About, Privacy, and Settings";
+
+"language.title" = "App Language";
+"language.system" = "Follow iPhone";
 
 "share.card.badge" = "100% free & offline";
 "share.card.headline" = "Just freed %@ on my iPhone — 100%% free & offline";

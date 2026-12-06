@@ -35,6 +35,7 @@ struct ContentView: View {
                     }
                     .tag(AppTab.swipe)
                 }
+                .id(viewModel.appLanguage)
             } else {
                 NavigationView {
                     PermissionView(
@@ -44,6 +45,7 @@ struct ContentView: View {
                     )
                 }
                 .navigationViewStyle(.stack)
+                .id(viewModel.appLanguage)
             }
         }
         .onAppear {

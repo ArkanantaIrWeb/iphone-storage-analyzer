@@ -17,14 +17,6 @@ struct SimilarPhotosView: View {
     @State private var selectedMode: SimilarDetectorTab = .similar
     @State private var previewingItem: MediaItem?
 
-    private static let groupDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = .current
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter
-    }()
-
     private var similarGroups: [SimilarPhotoGroup] {
         viewModel.similarAnalysisResult?.similarGroups ?? []
     }
@@ -168,7 +160,7 @@ struct SimilarPhotosView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(alignment: .firstTextBaseline) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(group.averageDate.map { Self.groupDateFormatter.string(from: $0) } ?? L10n.tr("media.unknown_date"))
+                                Text(group.averageDate.map { L10n.formatDate($0, dateStyle: .medium, timeStyle: .short) } ?? L10n.tr("media.unknown_date"))
                                     .font(.subheadline.bold())
                                     .foregroundStyle(.primary)
                                 Text(L10n.format("similar.group_count", group.items.count))

@@ -33,14 +33,6 @@ struct VideoCompressorView: View {
 private struct VideoCompressionListView: View {
     @ObservedObject var viewModel: GalleryViewModel
 
-    private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = .current
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter
-    }()
-
     private var videos: [MediaItem] {
         viewModel.compressibleVideos
     }
@@ -103,7 +95,7 @@ private struct VideoCompressionListView: View {
                                     .foregroundStyle(.secondary)
 
                                     if let date = video.creationDate {
-                                        Text(Self.dateFormatter.string(from: date))
+                                        Text(L10n.formatDate(date, dateStyle: .medium, timeStyle: .none))
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
                                     }
@@ -148,14 +140,6 @@ struct VideoCompressionDetailView: View {
 
     @State private var selectedPreset: VideoCompressionPreset = .balanced1080p
     @State private var didDeleteOriginal = false
-
-    private static let detailDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = .current
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter
-    }()
 
     var body: some View {
         List {
@@ -223,7 +207,7 @@ struct VideoCompressionDetailView: View {
                     .foregroundStyle(.secondary)
 
                     if let date = item.creationDate {
-                        Text(Self.detailDateFormatter.string(from: date))
+                        Text(L10n.formatDate(date, dateStyle: .medium, timeStyle: .short))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

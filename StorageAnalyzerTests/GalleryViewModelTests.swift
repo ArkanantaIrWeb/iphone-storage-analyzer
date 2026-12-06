@@ -13,11 +13,15 @@ final class GalleryViewModelTests: XCTestCase {
         try await super.setUp()
         UserDefaults.standard.removeObject(forKey: lifetimeFreedDefaultsKey)
         UserDefaults.standard.removeObject(forKey: swipeReviewedDefaultsKey)
+        UserDefaults.standard.removeObject(forKey: L10n.storageKey)
+        L10n.setLanguage(.system)
     }
 
     override func tearDown() async throws {
         UserDefaults.standard.removeObject(forKey: lifetimeFreedDefaultsKey)
         UserDefaults.standard.removeObject(forKey: swipeReviewedDefaultsKey)
+        UserDefaults.standard.removeObject(forKey: L10n.storageKey)
+        L10n.setLanguage(.system)
         try await super.tearDown()
     }
 
@@ -855,7 +859,8 @@ final class GalleryViewModelTests: XCTestCase {
     func testLocalizationKeysShareCardRendererAndCacheClear() async {
         // Verify core localized strings resolve from Localizable.strings rather than returning raw keys
         XCTAssertNotEqual(L10n.tr("tab.summary"), "tab.summary")
-        XCTAssertNotEqual(L10n.tr("about.promise.headline"), "about.promise.headline")
+        XCTAssertNotEqual(L10n.tr("about.promise.offline_title"), "about.promise.offline_title")
+        XCTAssertNotEqual(L10n.tr("about.developer.section"), "about.developer.section")
         let formattedShareHeadline = L10n.format("share.card.headline", "4.6 GB")
         XCTAssertTrue(formattedShareHeadline.contains("4.6 GB"))
         XCTAssertTrue(formattedShareHeadline.contains("100%"))
@@ -871,6 +876,13 @@ final class GalleryViewModelTests: XCTestCase {
             thumbnailLoader: MockThumbnailCache(),
             similarAnalyzer: mockSimilar
         )
+
+        // Verify live in-app Indonesian / English switching
+        viewModel.appLanguage = .indonesian
+        XCTAssertEqual(L10n.tr("tab.summary"), "Ringkasan")
+        viewModel.appLanguage = .english
+        XCTAssertEqual(L10n.tr("tab.summary"), "Summary")
+        viewModel.appLanguage = .system
 
         viewModel.clearAllCachesAndRescan()
         try? await Task.sleep(nanoseconds: 100_000_000)

@@ -318,22 +318,27 @@
 "about.title" = "Tentang & Privasi";
 "about.version" = "Versi %@";
 "about.tagline" = "Dibuat oleh pengembang independen dengan fokus kecepatan dan privasi.";
-"about.promise.section" = "Janji Gratis & Privasi";
-"about.promise.headline" = "100% Gratis Tanpa Langganan • Tanpa Iklan • 100% Diproses di iPhone Kamu • Tanpa Server Eksternal";
-"about.promise.offline_title" = "100% Offline & On-Device";
-"about.promise.offline_sub" = "Semua analisis ukuran, AI Vision, & kompresi berjalan lokal di chip iPhone.";
-"about.promise.free_title" = "Selamanya Gratis Tanpa Paywall";
-"about.promise.free_sub" = "Tidak ada batasan harian, tidak ada langganan tersembunyi, dan tanpa iklan.";
+"about.promise.section" = "Privasi & Gratis Selamanya";
+"about.promise.offline_title" = "100% Offline di iPhone";
+"about.promise.offline_sub" = "Foto dan video dianalisis di perangkat, tanpa server eksternal.";
+"about.promise.free_title" = "Gratis Tanpa Iklan & Langganan";
+"about.promise.free_sub" = "Semua fitur terbuka penuh selamanya tanpa batasan atau pelacak.";
 "about.promise.safe_title" = "Aman dengan Baru Dihapus";
-"about.promise.safe_sub" = "Penghapusan selalu lewat konfirmasi iOS dan bisa dipulihkan 30 hari di aplikasi Foto.";
+"about.promise.safe_sub" = "Penghapusan perlu konfirmasi iOS & dapat dipulihkan 30 hari di Foto.";
 "about.settings.section" = "Pengaturan Cepat";
 "about.settings.grid_density" = "Kepadatan Grid Bawaan";
 "about.settings.similarity" = "Sensitivitas Foto Mirip";
 "about.settings.clear_cache" = "Bersihkan Cache Pindaian";
 "about.settings.cache_cleared" = "Cache dibersihkan — memulai pindai ulang…";
+"about.developer.section" = "Pengembang";
+"about.developer.creator" = "Dibuat oleh";
+"about.developer.instagram" = "Instagram";
 "about.share.section" = "Sebarkan";
 "about.share.cta" = "Bagikan Pencapaian (%@)";
 "about.a11y.open" = "Tentang, Privasi, dan Pengaturan";
+
+"language.title" = "Bahasa Aplikasi";
+"language.system" = "Ikuti iPhone";
 
 "share.card.badge" = "100% gratis & offline";
 "share.card.headline" = "Baru saja melegakan %@ di iPhone — 100%% gratis & offline";

@@ -37,6 +37,7 @@ struct SwipeTriageView: View {
     var body: some View {
         VStack(spacing: 12) {
             sessionPickerHeader
+                .zIndex(10)
 
             if let item = currentItem {
                 sessionProgressRow
@@ -116,51 +117,48 @@ struct SwipeTriageView: View {
     // MARK: - Session Picker Header
 
     private var sessionPickerHeader: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                sessionPillButton(
-                    title: L10n.tr("swipe.session.biggest_videos"),
-                    systemImage: "video.fill",
-                    isSelected: viewModel.activeSwipeSession == .biggestVideos
-                ) {
-                    viewModel.selectSwipeSession(.biggestVideos)
-                }
+        HStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    sessionPillButton(
+                        title: L10n.tr("swipe.session.biggest_videos"),
+                        systemImage: "video.fill",
+                        isSelected: viewModel.activeSwipeSession == .biggestVideos
+                    ) {
+                        viewModel.selectSwipeSession(.biggestVideos)
+                    }
 
-                heaviestMonthHeaderChip
+                    heaviestMonthHeaderChip
 
-                sessionPillButton(
-                    title: L10n.tr("swipe.session.screenshots"),
-                    systemImage: "camera.viewfinder",
-                    isSelected: viewModel.activeSwipeSession == .screenshots
-                ) {
-                    viewModel.selectSwipeSession(.screenshots)
-                }
+                    sessionPillButton(
+                        title: L10n.tr("swipe.session.screenshots"),
+                        systemImage: "camera.viewfinder",
+                        isSelected: viewModel.activeSwipeSession == .screenshots
+                    ) {
+                        viewModel.selectSwipeSession(.screenshots)
+                    }
 
-                sessionPillButton(
-                    title: L10n.tr("swipe.session.on_this_day_short"),
-                    systemImage: "clock.arrow.circlepath",
-                    isSelected: isOnThisDayActive
-                ) {
-                    viewModel.selectSwipeSession(.onThisDay())
-                }
+                    sessionPillButton(
+                        title: L10n.tr("swipe.session.on_this_day_short"),
+                        systemImage: "clock.arrow.circlepath",
+                        isSelected: isOnThisDayActive
+                    ) {
+                        viewModel.selectSwipeSession(.onThisDay())
+                    }
 
-                sessionPillButton(
-                    title: L10n.tr("swipe.session.all_media"),
-                    systemImage: "rectangle.stack.fill",
-                    isSelected: viewModel.activeSwipeSession == .allMedia
-                ) {
-                    viewModel.selectSwipeSession(.allMedia)
+                    sessionPillButton(
+                        title: L10n.tr("swipe.session.all_media"),
+                        systemImage: "rectangle.stack.fill",
+                        isSelected: viewModel.activeSwipeSession == .allMedia
+                    ) {
+                        viewModel.selectSwipeSession(.allMedia)
+                    }
                 }
+                .padding(.leading, 16)
+                .padding(.trailing, viewModel.allMonthsBySize.count > 1 ? 4 : 16)
+                .padding(.vertical, 4)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 4)
-        }
-        .padding(.top, 4)
-    }
 
-    @ViewBuilder
-    private var heaviestMonthHeaderChip: some View {
-        if let month = displayedMonthInHeader {
             if viewModel.allMonthsBySize.count > 1 {
                 Menu {
                     ForEach(viewModel.allMonthsBySize) { entry in
@@ -171,21 +169,26 @@ struct SwipeTriageView: View {
                         }
                     }
                 } label: {
-                    sessionChipLabel(
-                        title: "\(month.title) • \(month.formattedSize)",
-                        systemImage: "calendar",
-                        trailingChevron: true,
-                        isSelected: isMonthSessionActive
-                    )
+                    Image(systemName: "calendar.circle.fill")
+                        .font(.system(size: 26))
+                        .foregroundStyle(isMonthSessionActive ? Color.blue : Color.secondary)
                 }
-            } else {
-                sessionPillButton(
-                    title: "\(month.title) • \(month.formattedSize)",
-                    systemImage: "calendar",
-                    isSelected: isMonthSessionActive
-                ) {
-                    viewModel.selectSwipeSession(.month(month))
-                }
+                .padding(.trailing, 14)
+                .accessibilityLabel(L10n.tr("swipe.session.choose_month"))
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    @ViewBuilder
+    private var heaviestMonthHeaderChip: some View {
+        if let month = displayedMonthInHeader {
+            sessionPillButton(
+                title: "\(month.title) • \(month.formattedSize)",
+                systemImage: "calendar",
+                isSelected: isMonthSessionActive
+            ) {
+                viewModel.selectSwipeSession(.month(month))
             }
         }
     }

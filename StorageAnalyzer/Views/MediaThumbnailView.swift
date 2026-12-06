@@ -20,6 +20,7 @@ struct MediaThumbnailView: View {
                 Image(uiImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
+                    .clipped()
             } else {
                 ZStack {
                     Color(UIColor.tertiarySystemFill)

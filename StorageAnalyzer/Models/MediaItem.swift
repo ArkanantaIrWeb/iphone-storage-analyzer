@@ -245,7 +245,10 @@ enum MediaSizeFormatter {
 
     static func exactBytesString(fromByteCount bytes: Int64) -> String {
         let clamped = max(0, bytes)
-        let formatted = decimalFormatter.string(from: NSNumber(value: clamped)) ?? "\(clamped)"
+        let activeFormatter = NumberFormatter()
+        activeFormatter.numberStyle = .decimal
+        activeFormatter.locale = L10n.effectiveLocale
+        let formatted = activeFormatter.string(from: NSNumber(value: clamped)) ?? "\(clamped)"
         return L10n.format("size.exact_bytes", formatted)
     }
 }

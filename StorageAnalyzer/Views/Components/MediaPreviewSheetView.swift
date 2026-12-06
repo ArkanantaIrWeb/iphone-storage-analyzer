@@ -58,14 +58,6 @@ struct MediaPreviewSheetView: View {
         return index + 1 < viewModel.filteredItems.count
     }
 
-    private static let detailDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = .current
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter
-    }()
-
     var body: some View {
         let dragProgress = min(1.0, max(0.0, dismissDragOffsetY / 240.0))
 
@@ -382,7 +374,7 @@ struct MediaPreviewSheetView: View {
 
                 metadataRow(
                     label: L10n.tr("preview.meta.date"),
-                    value: currentItem.creationDate.map { Self.detailDateFormatter.string(from: $0) } ?? L10n.tr("media.unknown")
+                    value: currentItem.creationDate.map { L10n.formatDate($0, dateStyle: .medium, timeStyle: .short) } ?? L10n.tr("media.unknown")
                 )
             }
         }

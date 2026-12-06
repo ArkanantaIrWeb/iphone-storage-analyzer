@@ -214,6 +214,15 @@ final class GalleryViewModel: ObservableObject {
     @Published private(set) var customBestShotByGroupID: [String: String] = [:]
 
     @Published var selectedTab: AppTab = .summary
+    @Published var appLanguage: AppLanguage {
+        didSet {
+            guard appLanguage != oldValue else { return }
+            L10n.setLanguage(appLanguage, userDefaults: userDefaults)
+            Haptics.selectionChanged()
+            recomputeSummaryAnalytics()
+            recomputeFilteredState()
+        }
+    }
     @Published var displayMode: GalleryDisplayMode = .grid {
         didSet {
             guard displayMode != oldValue else { return }
@@ -398,6 +407,7 @@ final class GalleryViewModel: ObservableObject {
     private var filterGeneration: UInt64 = 0
     private var swipeGeneration: UInt64 = 0
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var compressionBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var isHydratingCache = false
 
     init(
@@ -413,6 +423,10 @@ final class GalleryViewModel: ObservableObject {
         self.videoCompressor = videoCompressor
         self.userDefaults = userDefaults
         self.swipeProgressStore = SwipeProgressStore(userDefaults: userDefaults)
+        let savedLangRaw = userDefaults.string(forKey: L10n.storageKey) ?? AppLanguage.system.rawValue
+        let initialLanguage = AppLanguage(rawValue: savedLangRaw) ?? .system
+        L10n.setLanguage(initialLanguage, userDefaults: userDefaults)
+        self.appLanguage = initialLanguage
         self.authorizationState = photoService.currentAuthorizationState()
         self.lifetimeFreedBytes = Int64(max(0, userDefaults.double(forKey: Self.lifetimeFreedStorageKey)))
         self.swipeReviewedIDsBySession = swipeProgressStore.allReviewedSets()
@@ -914,8 +928,15 @@ final class GalleryViewModel: ObservableObject {
         compressionState.statusMessage = L10n.tr("compress.preparing")
 
         let asset = resolveAsset(for: item)
+        beginCompressionLifecycleGuards()
+
         let task = Task { [weak self] in
             guard let self = self else { return }
+            defer {
+                Task { @MainActor in
+                    self.endCompressionLifecycleGuards()
+                }
+            }
             do {
                 self.suppressNextObserverRescan = true
                 for try await update in self.videoCompressor.compressVideo(
@@ -958,12 +979,14 @@ final class GalleryViewModel: ObservableObject {
 
     func cancelVideoCompression() {
         taskStore.cancelCompressionTask()
+        endCompressionLifecycleGuards()
         suppressNextObserverRescan = false
         compressionState.isCompressing = false
     }
 
     func resetVideoCompressionState() {
         taskStore.cancelCompressionTask()
+        endCompressionLifecycleGuards()
         compressionState.reset()
     }
 
@@ -1571,10 +1594,30 @@ final class GalleryViewModel: ObservableObject {
     }
 
     private func endScanLifecycleGuards() {
-        UIApplication.shared.isIdleTimerDisabled = false
+        UIApplication.shared.isIdleTimerDisabled = (compressionBackgroundTaskID != .invalid)
         if backgroundTaskID != .invalid {
             let taskID = backgroundTaskID
             backgroundTaskID = .invalid
+            UIApplication.shared.endBackgroundTask(taskID)
+        }
+    }
+
+    private func beginCompressionLifecycleGuards() {
+        UIApplication.shared.isIdleTimerDisabled = true
+        if compressionBackgroundTaskID == .invalid {
+            compressionBackgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "VideoCompression") { [weak self] in
+                Task { @MainActor in
+                    self?.endCompressionLifecycleGuards()
+                }
+            }
+        }
+    }
+
+    private func endCompressionLifecycleGuards() {
+        UIApplication.shared.isIdleTimerDisabled = (backgroundTaskID != .invalid)
+        if compressionBackgroundTaskID != .invalid {
+            let taskID = compressionBackgroundTaskID
+            compressionBackgroundTaskID = .invalid
             UIApplication.shared.endBackgroundTask(taskID)
         }
     }
