@@ -1,26 +1,29 @@
-import AVKit
+import AVFoundation
 import Photos
 import PhotosUI
 import SwiftUI
 
 /// Full-screen media inspection modal supporting zoomable photos, genuine `PHLivePhotoView` playback,
-/// native `AVPlayer` video playback, vertical swipe-down dismiss, HEVC video compression entry, and exact metadata.
+/// custom zero-overlap `AVPlayerLayer` video controls (scrubbing, ±10s skip, 0.5×–2× speed, mute),
+/// vertical swipe-down dismiss, HEVC video compression entry, and exact metadata.
 struct MediaPreviewSheetView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var viewModel: GalleryViewModel
 
+    @StateObject private var videoController = PreviewVideoPlayerController()
+
     @State private var currentItem: MediaItem
     @State private var fullImage: UIImage?
     @State private var livePhoto: PHLivePhoto?
     @State private var livePhotoPlaybackNonce = 0
-    @State private var player: AVPlayer?
     @State private var metadata: MediaInspectionMetadata?
     @State private var activeRequestID: PHImageRequestID = PHInvalidImageRequestID
     @State private var downloadProgress: Double?
     @State private var isLoadingMedia = true
     @State private var loadFailed = false
     @State private var isShowingMetadata = true
+    @State private var isChromeVisible = true
     @State private var isShowingCompressor = false
     @State private var dismissDragOffsetY: CGFloat = 0
 
@@ -68,19 +71,34 @@ struct MediaPreviewSheetView: View {
                 .ignoresSafeArea()
 
             mediaContentView
-                .ignoresSafeArea(edges: isVideoKind ? [] : .all)
+                .ignoresSafeArea(edges: .all)
                 .offset(y: dismissDragOffsetY)
                 .scaleEffect(reduceMotion ? 1.0 : (1.0 - (0.12 * dragProgress)))
+                .gesture(verticalSwipeDismissGesture)
 
-            VStack(spacing: 0) {
-                topBar
-                Spacer()
-                bottomInspectionPanel
+            if isChromeVisible {
+                VStack(spacing: 0) {
+                    topBar
+                    Spacer(minLength: 8)
+                    bottomInspectionPanel
+                }
+                .opacity(max(0.0, 1.0 - (dragProgress * 1.4)))
+                .transition(.opacity)
+            } else {
+                VStack {
+                    HStack {
+                        closeButton
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    Spacer()
+                }
+                .opacity(max(0.0, 1.0 - (dragProgress * 1.4)))
+                .transition(.opacity)
             }
-            .opacity(max(0.0, 1.0 - (dragProgress * 1.4)))
         }
         .preferredColorScheme(.dark)
-        .simultaneousGesture(verticalSwipeDismissGesture)
         .sheet(isPresented: $isShowingCompressor) {
             VideoCompressorView(viewModel: viewModel, initialItem: currentItem)
         }
@@ -102,9 +120,10 @@ struct MediaPreviewSheetView: View {
     }
 
     private var verticalSwipeDismissGesture: some Gesture {
-        DragGesture(minimumDistance: 22)
+        DragGesture(minimumDistance: 24)
             .onChanged { value in
-                guard value.translation.height > 0,
+                guard !videoController.isScrubbing,
+                      value.translation.height > 0,
                       abs(value.translation.height) > abs(value.translation.width) * 1.35 else {
                     return
                 }
@@ -130,20 +149,37 @@ struct MediaPreviewSheetView: View {
     @ViewBuilder
     private var mediaContentView: some View {
         if isVideoKind {
-            if let player = player {
-                VideoPlayer(player: player)
+            if let player = videoController.player {
+                PreviewVideoLayerView(player: player)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isChromeVisible.toggle()
+                        }
+                    }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityLabel(L10n.tr("preview.a11y.toggle_hud"))
             } else {
                 loadingPlaceholder
             }
         } else if isLivePhotoKind {
             if let livePhoto = livePhoto {
                 LivePhotoPlayerView(livePhoto: livePhoto, playbackTrigger: livePhotoPlaybackNonce)
+                    .onTapGesture {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isChromeVisible.toggle()
+                        }
+                    }
             } else {
                 loadingPlaceholder
             }
         } else {
             if let fullImage = fullImage {
-                ZoomableImageView(image: fullImage)
+                ZoomableImageView(image: fullImage) {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        isChromeVisible.toggle()
+                    }
+                }
             } else {
                 loadingPlaceholder
             }
@@ -201,43 +237,48 @@ struct MediaPreviewSheetView: View {
 
     // MARK: - Top Controls
 
+    private var closeButton: some View {
+        Button {
+            dismiss()
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 34, height: 34)
+                .background(.ultraThinMaterial)
+                .clipShape(Circle())
+        }
+        .accessibilityLabel(L10n.tr("preview.a11y.close"))
+    }
+
     private var topBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(.white)
-                    .frame(width: 36, height: 36)
-                    .background(.ultraThinMaterial)
-                    .clipShape(Circle())
-            }
-            .accessibilityLabel(L10n.tr("preview.a11y.close"))
+        HStack(spacing: 8) {
+            closeButton
 
-            Spacer()
-
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 Image(systemName: currentItem.kind.systemImageName)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                 Text(currentItem.kind.displayName)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
 
                 if let index = currentIndex {
                     Text("· \(index + 1)/\(viewModel.filteredItems.count)")
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
-                        .foregroundColor(.white.opacity(0.75))
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundColor(.white.opacity(0.78))
+                        .lineLimit(1)
                 }
             }
             .foregroundColor(.white)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
+            .minimumScaleFactor(0.75)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
             .background(.ultraThinMaterial)
             .clipShape(Capsule())
 
-            Spacer()
+            Spacer(minLength: 4)
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 if isLivePhotoKind && livePhoto != nil {
                     Button {
                         Haptics.selectionChanged()
@@ -245,13 +286,14 @@ struct MediaPreviewSheetView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "livephoto")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: 12, weight: .semibold))
                             Text(L10n.tr("preview.live_button"))
-                                .font(.system(size: 12, weight: .bold))
+                                .font(.system(size: 11, weight: .bold))
+                                .lineLimit(1)
                         }
                         .foregroundColor(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
                         .background(.ultraThinMaterial)
                         .clipShape(Capsule())
                     }
@@ -260,19 +302,20 @@ struct MediaPreviewSheetView: View {
 
                 if canCompressVideo {
                     Button {
-                        player?.pause()
+                        videoController.pause()
                         isShowingCompressor = true
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.down.right.and.arrow.up.left")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 11, weight: .semibold))
                             Text(L10n.tr("preview.compress_button"))
-                                .font(.system(size: 12, weight: .bold))
+                                .font(.system(size: 11, weight: .bold))
+                                .lineLimit(1)
                         }
                         .foregroundColor(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(Capsule().fill(Color.teal.opacity(0.85)))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(Color.teal.opacity(0.88)))
                     }
                     .accessibilityLabel(L10n.tr("preview.a11y.compress"))
                 }
@@ -283,23 +326,28 @@ struct MediaPreviewSheetView: View {
                     }
                 } label: {
                     Image(systemName: isShowingMetadata ? "info.circle.fill" : "info.circle")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 16, weight: .semibold))
                         .foregroundColor(.white)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 34, height: 34)
                         .background(.ultraThinMaterial)
                         .clipShape(Circle())
                 }
                 .accessibilityLabel(L10n.tr("preview.a11y.info"))
             }
+            .fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 14)
         .padding(.top, 10)
     }
 
-    // MARK: - Bottom Selection & Metadata Panel
+    // MARK: - Bottom Transport, Metadata & Selection Dock
 
     private var bottomInspectionPanel: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
+            if isVideoKind && videoController.player != nil {
+                videoTransportCard
+            }
+
             if isShowingMetadata {
                 metadataCard
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -312,7 +360,7 @@ struct MediaPreviewSheetView: View {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundColor(.white.opacity(canGoPrevious ? 1.0 : 0.35))
-                        .frame(width: 46, height: 46)
+                        .frame(width: 44, height: 44)
                         .background(.ultraThinMaterial)
                         .clipShape(Circle())
                 }
@@ -326,13 +374,14 @@ struct MediaPreviewSheetView: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.system(size: 17, weight: .semibold))
                         Text(isSelected ? L10n.tr("preview.selected_delete") : L10n.tr("preview.select_delete"))
                             .font(.system(size: 15, weight: .semibold))
+                            .lineLimit(1)
                     }
                     .foregroundColor(.white)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 46)
+                    .frame(height: 44)
                     .background(
                         Capsule()
                             .fill(isSelected ? Color(UIColor.systemBlue) : Color.white.opacity(0.18))
@@ -350,7 +399,7 @@ struct MediaPreviewSheetView: View {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundColor(.white.opacity(canGoNext ? 1.0 : 0.35))
-                        .frame(width: 46, height: 46)
+                        .frame(width: 44, height: 44)
                         .background(.ultraThinMaterial)
                         .clipShape(Circle())
                 }
@@ -358,15 +407,141 @@ struct MediaPreviewSheetView: View {
                 .accessibilityLabel(L10n.tr("preview.a11y.next"))
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 16)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 12)
+        .padding(.top, 16)
+        .background(
+            LinearGradient(
+                colors: [Color.clear, Color.black.opacity(0.55)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea(edges: .bottom)
+        )
+    }
+
+    private var videoTransportCard: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Text(videoController.formattedElapsedTime)
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundColor(.white.opacity(0.85))
+                    .frame(minWidth: 38, alignment: .leading)
+
+                Slider(
+                    value: Binding(
+                        get: { videoController.sliderPosition },
+                        set: { newValue in
+                            videoController.updateScrub(to: newValue)
+                        }
+                    ),
+                    in: 0...max(videoController.duration, 0.1),
+                    onEditingChanged: { editing in
+                        videoController.setScrubbing(editing)
+                    }
+                )
+                .tint(.white)
+
+                Text(videoController.formattedRemainingTime)
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundColor(.white.opacity(0.85))
+                    .frame(minWidth: 44, alignment: .trailing)
+            }
+
+            HStack(spacing: 0) {
+                Button {
+                    videoController.toggleMute()
+                } label: {
+                    Image(systemName: videoController.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 36, height: 30)
+                        .background(Color.white.opacity(0.14))
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(
+                    videoController.isMuted ? L10n.tr("swipe.video.unmute_a11y") : L10n.tr("swipe.video.mute_a11y")
+                )
+
+                Spacer()
+
+                HStack(spacing: 22) {
+                    Button {
+                        videoController.skip(by: -10)
+                    } label: {
+                        Image(systemName: "gobackward.10")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundColor(.white)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.tr("preview.a11y.rewind_10"))
+
+                    Button {
+                        videoController.togglePlayback()
+                    } label: {
+                        Image(systemName: videoController.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 36, height: 32)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(videoController.isPlaying ? L10n.tr("preview.a11y.pause") : L10n.tr("preview.a11y.play"))
+
+                    Button {
+                        videoController.skip(by: 10)
+                    } label: {
+                        Image(systemName: "goforward.10")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundColor(.white)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.tr("preview.a11y.forward_10"))
+                }
+
+                Spacer()
+
+                Menu {
+                    ForEach(PreviewPlaybackSpeed.allCases) { speed in
+                        Button {
+                            videoController.setPlaybackSpeed(speed.rate)
+                        } label: {
+                            if abs(videoController.playbackRate - speed.rate) < 0.05 {
+                                Label(speed.label, systemImage: "checkmark")
+                            } else {
+                                Text(speed.label)
+                            }
+                        }
+                    }
+                } label: {
+                    Text(PreviewPlaybackSpeed.displayLabel(for: videoController.playbackRate))
+                        .font(.system(size: 12, weight: .bold).monospacedDigit())
+                        .foregroundColor(videoController.playbackRate > 1.05 ? .black : .white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule()
+                                .fill(videoController.playbackRate > 1.05 ? Color.yellow : Color.white.opacity(0.16))
+                        )
+                }
+                .accessibilityLabel(L10n.tr("preview.a11y.speed"))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(.ultraThinMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .stroke(Color.white.opacity(0.16), lineWidth: 0.5)
+        )
     }
 
     private var metadataCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline) {
                 Text(metadata?.fileName ?? L10n.tr("preview.loading_filename"))
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(.white)
                     .lineLimit(1)
 
@@ -384,7 +559,7 @@ struct MediaPreviewSheetView: View {
             Divider()
                 .background(Color.white.opacity(0.15))
 
-            VStack(spacing: 6) {
+            VStack(spacing: 4) {
                 metadataRow(
                     label: L10n.tr("preview.meta.size"),
                     value: "\(currentItem.formattedFileSize) (\(currentItem.formattedExactBytes))"
@@ -408,11 +583,12 @@ struct MediaPreviewSheetView: View {
                 )
             }
         }
-        .padding(14)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
                 .stroke(Color.white.opacity(0.16), lineWidth: 0.5)
         )
     }
@@ -420,15 +596,16 @@ struct MediaPreviewSheetView: View {
     private func metadataRow(label: String, value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(label)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 11.5, weight: .medium))
                 .foregroundColor(.white.opacity(0.68))
 
             Spacer()
 
             Text(value)
-                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
                 .foregroundColor(.white)
                 .multilineTextAlignment(.trailing)
+                .lineLimit(1)
         }
     }
 
@@ -472,10 +649,7 @@ struct MediaPreviewSheetView: View {
                         return
                     }
 
-                    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
-                    let avPlayer = AVPlayer(playerItem: playerItem)
-                    self.player = avPlayer
-                    avPlayer.play()
+                    self.videoController.loadAndPlay(playerItem: playerItem)
 
                     if self.metadata?.frameRate == nil {
                         playerItem.asset.loadTracks(withMediaType: .video) { tracks, _ in
@@ -543,11 +717,262 @@ struct MediaPreviewSheetView: View {
             viewModel.cancelThumbnailRequest(activeRequestID)
             activeRequestID = PHInvalidImageRequestID
         }
+        videoController.release()
+        livePhoto = nil
+        fullImage = nil
+    }
+}
+
+// MARK: - Playback Speed Presets & Custom Controller
+
+private enum PreviewPlaybackSpeed: CaseIterable, Identifiable {
+    case half
+    case normal
+    case oneQuarter
+    case oneHalf
+    case double
+
+    var id: Float { rate }
+
+    var rate: Float {
+        switch self {
+        case .half: return 0.5
+        case .normal: return 1.0
+        case .oneQuarter: return 1.25
+        case .oneHalf: return 1.5
+        case .double: return 2.0
+        }
+    }
+
+    var label: String {
+        Self.displayLabel(for: rate)
+    }
+
+    static func displayLabel(for rate: Float) -> String {
+        if abs(rate - 0.5) < 0.05 { return "0.5×" }
+        if abs(rate - 1.25) < 0.05 { return "1.25×" }
+        if abs(rate - 1.5) < 0.05 { return "1.5×" }
+        if abs(rate - 2.0) < 0.05 { return "2×" }
+        return "1×"
+    }
+}
+
+@MainActor
+private final class PreviewVideoPlayerController: ObservableObject {
+    @Published private(set) var player: AVPlayer?
+    @Published private(set) var isPlaying = false
+    @Published private(set) var isMuted = false
+    @Published private(set) var playbackRate: Float = 1.0
+    @Published private(set) var currentTime: Double = 0
+    @Published private(set) var duration: Double = 0
+    @Published private(set) var isScrubbing = false
+
+    private var scrubValue: Double = 0
+    private var timeObserverToken: Any?
+    private var endObserver: NSObjectProtocol?
+
+    deinit {
+        if let endObserver = endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+        }
+    }
+
+    var sliderPosition: Double {
+        isScrubbing ? scrubValue : currentTime
+    }
+
+    var formattedElapsedTime: String {
+        Self.formatTimestamp(sliderPosition)
+    }
+
+    var formattedRemainingTime: String {
+        let remaining = max(0, duration - sliderPosition)
+        return "-\(Self.formatTimestamp(remaining))"
+    }
+
+    func loadAndPlay(playerItem: AVPlayerItem) {
+        release()
+
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
+        let avPlayer = AVPlayer(playerItem: playerItem)
+        avPlayer.isMuted = isMuted
+        avPlayer.actionAtItemEnd = .pause
+
+        let itemDuration = playerItem.asset.duration.seconds
+        duration = (itemDuration.isFinite && itemDuration > 0) ? itemDuration : 0
+        currentTime = 0
+        scrubValue = 0
+
+        timeObserverToken = avPlayer.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.15, preferredTimescale: 600),
+            queue: .main
+        ) { [weak self] time in
+            Task { @MainActor [weak self] in
+                guard let self = self, !self.isScrubbing else { return }
+                let sec = time.seconds
+                if sec.isFinite && sec >= 0 {
+                    self.currentTime = sec
+                }
+                if self.duration <= 0, let dur = self.player?.currentItem?.duration.seconds, dur.isFinite, dur > 0 {
+                    self.duration = dur
+                }
+            }
+        }
+
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: playerItem,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.isPlaying = false
+                if self.duration > 0 {
+                    self.currentTime = self.duration
+                }
+            }
+        }
+
+        player = avPlayer
+        avPlayer.playImmediately(atRate: playbackRate)
+        isPlaying = true
+    }
+
+    func togglePlayback() {
+        guard let player = player else { return }
+        Haptics.selectionChanged()
+        if isPlaying {
+            player.pause()
+            isPlaying = false
+        } else {
+            if duration > 0 && currentTime >= duration - 0.15 {
+                currentTime = 0
+                player.seek(to: .zero)
+            }
+            player.playImmediately(atRate: playbackRate)
+            isPlaying = true
+        }
+    }
+
+    func pause() {
+        guard let player = player, isPlaying else { return }
+        player.pause()
+        isPlaying = false
+    }
+
+    func toggleMute() {
+        isMuted.toggle()
+        player?.isMuted = isMuted
+        Haptics.selectionChanged()
+    }
+
+    func setPlaybackSpeed(_ rate: Float) {
+        playbackRate = rate
+        Haptics.selectionChanged()
+        if isPlaying {
+            player?.playImmediately(atRate: rate)
+        }
+    }
+
+    func skip(by seconds: Double) {
+        guard let player = player else { return }
+        let upper = duration > 0 ? duration : max(currentTime + seconds, 0)
+        let target = min(upper, max(0, currentTime + seconds))
+        currentTime = target
+        scrubValue = target
+        Haptics.selectionChanged()
+        player.seek(
+            to: CMTime(seconds: target, preferredTimescale: 600),
+            toleranceBefore: .zero,
+            toleranceAfter: .zero
+        )
+    }
+
+    func updateScrub(to value: Double) {
+        scrubValue = value
+        if isScrubbing, let player = player {
+            player.seek(
+                to: CMTime(seconds: value, preferredTimescale: 600),
+                toleranceBefore: CMTime(seconds: 0.05, preferredTimescale: 600),
+                toleranceAfter: CMTime(seconds: 0.05, preferredTimescale: 600)
+            )
+        }
+    }
+
+    func setScrubbing(_ active: Bool) {
+        if active {
+            isScrubbing = true
+            scrubValue = currentTime
+        } else {
+            let finalTarget = scrubValue
+            currentTime = finalTarget
+            isScrubbing = false
+            player?.seek(
+                to: CMTime(seconds: finalTarget, preferredTimescale: 600),
+                toleranceBefore: .zero,
+                toleranceAfter: .zero
+            )
+            if isPlaying {
+                player?.playImmediately(atRate: playbackRate)
+            }
+        }
+    }
+
+    func release() {
+        if let token = timeObserverToken, let existingPlayer = player {
+            existingPlayer.removeTimeObserver(token)
+            timeObserverToken = nil
+        }
+        if let endObserver = endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+            self.endObserver = nil
+        }
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil
-        livePhoto = nil
-        fullImage = nil
+        isPlaying = false
+        isScrubbing = false
+        currentTime = 0
+        scrubValue = 0
+        duration = 0
+    }
+
+    private static func formatTimestamp(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
+        let total = Int(seconds.rounded(.down))
+        let mins = total / 60
+        let secs = total % 60
+        return String(format: "%d:%02d", mins, secs)
+    }
+}
+
+// MARK: - Hardware AVPlayerLayer Host (Zero System Overlay Overlap)
+
+private struct PreviewVideoLayerView: UIViewRepresentable {
+    let player: AVPlayer
+
+    func makeUIView(context: Context) -> PlayerLayerHostView {
+        let view = PlayerLayerHostView()
+        view.backgroundColor = .black
+        view.playerLayer.videoGravity = .resizeAspect
+        view.playerLayer.player = player
+        return view
+    }
+
+    func updateUIView(_ uiView: PlayerLayerHostView, context: Context) {
+        if uiView.playerLayer.player !== player {
+            uiView.playerLayer.player = player
+        }
+    }
+
+    final class PlayerLayerHostView: UIView {
+        override static var layerClass: AnyClass {
+            AVPlayerLayer.self
+        }
+
+        var playerLayer: AVPlayerLayer {
+            layer as! AVPlayerLayer
+        }
     }
 }
 
@@ -585,13 +1010,14 @@ private struct LivePhotoPlayerView: UIViewRepresentable {
     }
 }
 
-// MARK: - UIScrollView Pinch & Double-Tap Zoom View
+// MARK: - UIScrollView Pinch & Single/Double-Tap Zoom View
 
 private struct ZoomableImageView: UIViewRepresentable {
     let image: UIImage
+    let onSingleTap: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator()
+        Coordinator(onSingleTap: onSingleTap)
     }
 
     func makeUIView(context: Context) -> UIScrollView {
@@ -621,10 +1047,19 @@ private struct ZoomableImageView: UIViewRepresentable {
         doubleTap.numberOfTapsRequired = 2
         scrollView.addGestureRecognizer(doubleTap)
 
+        let singleTap = UITapGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleSingleTap)
+        )
+        singleTap.numberOfTapsRequired = 1
+        singleTap.require(toFail: doubleTap)
+        scrollView.addGestureRecognizer(singleTap)
+
         return scrollView
     }
 
     func updateUIView(_ uiView: UIScrollView, context: Context) {
+        context.coordinator.onSingleTap = onSingleTap
         if context.coordinator.imageView?.image !== image {
             context.coordinator.imageView?.image = image
             uiView.setZoomScale(1.0, animated: false)
@@ -637,9 +1072,18 @@ private struct ZoomableImageView: UIViewRepresentable {
     final class Coordinator: NSObject, UIScrollViewDelegate {
         weak var imageView: UIImageView?
         weak var scrollView: UIScrollView?
+        var onSingleTap: () -> Void
+
+        init(onSingleTap: @escaping () -> Void) {
+            self.onSingleTap = onSingleTap
+        }
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? {
             imageView
+        }
+
+        @objc func handleSingleTap() {
+            onSingleTap()
         }
 
         @objc func handleDoubleTap(_ gesture: UITapGestureRecognizer) {

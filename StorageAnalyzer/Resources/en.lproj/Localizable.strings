@@ -314,6 +314,12 @@
 "preview.a11y.play_live" = "Play Live Photo";
 "preview.a11y.compress" = "Compress This Video";
 "preview.a11y.open_full" = "Open Full-Screen Preview";
+"preview.a11y.play" = "Play";
+"preview.a11y.pause" = "Pause";
+"preview.a11y.rewind_10" = "Rewind 10 Seconds";
+"preview.a11y.forward_10" = "Forward 10 Seconds";
+"preview.a11y.speed" = "Playback Speed";
+"preview.a11y.toggle_hud" = "Toggle Controls";
 
 // MARK: - About, Privacy, Settings & Share Card
 "about.title" = "About & Privacy";

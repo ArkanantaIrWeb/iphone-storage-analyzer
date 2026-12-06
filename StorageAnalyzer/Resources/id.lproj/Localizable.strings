@@ -314,6 +314,12 @@
 "preview.a11y.play_live" = "Putar Live Photo";
 "preview.a11y.compress" = "Kompres Video Ini";
 "preview.a11y.open_full" = "Buka Pratinjau Penuh";
+"preview.a11y.play" = "Putar";
+"preview.a11y.pause" = "Jeda";
+"preview.a11y.rewind_10" = "Mundur 10 Detik";
+"preview.a11y.forward_10" = "Maju 10 Detik";
+"preview.a11y.speed" = "Kecepatan Putar";
+"preview.a11y.toggle_hud" = "Tampilkan atau Sembunyikan Kontrol";
 
 // MARK: - About, Privacy, Settings & Share Card
 "about.title" = "Tentang & Privasi";
