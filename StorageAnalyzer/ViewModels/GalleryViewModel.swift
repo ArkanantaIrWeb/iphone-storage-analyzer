@@ -1,7 +1,17 @@
 import AVFoundation
 import Foundation
 import Photos
+import SwiftUI
 import UIKit
+
+/// Root 3-tab navigation destinations.
+enum AppTab: String, CaseIterable, Identifiable, Hashable {
+    case summary
+    case explore
+    case swipe
+
+    var id: String { rawValue }
+}
 
 /// Represents the current lifecycle phase of the PhotoKit storage scan.
 enum ScanPhase: Equatable {
@@ -26,6 +36,16 @@ enum GridDensity: Int, CaseIterable, Identifiable, Equatable {
 
     var title: String {
         "\(rawValue) Kolom"
+    }
+
+    /// Adapts grid column count cleanly for iPhone compact width vs iPad regular width.
+    func columnCount(for sizeClass: UserInterfaceSizeClass?) -> Int {
+        guard sizeClass == .regular else { return rawValue }
+        switch self {
+        case .three: return 5
+        case .four: return 6
+        case .five: return 8
+        }
     }
 
     var thumbnailSize: CGSize {
@@ -104,9 +124,14 @@ final class GalleryViewModel: ObservableObject {
     @Published private(set) var filteredItems: [MediaItem] = []
     @Published private(set) var sections: [MediaSection] = []
     @Published private(set) var storageSegments: [StorageSegment] = []
+    @Published private(set) var librarySegments: [StorageSegment] = []
+    @Published private(set) var topHeaviestMonths: [MonthStorageSummary] = []
+    @Published private(set) var quickCleanupStats: QuickCleanupStats = .empty
     @Published private(set) var filteredTotalBytes: Int64 = 0
     @Published private(set) var iCloudOnlyCount: Int = 0
+    @Published private(set) var lifetimeFreedBytes: Int64
 
+    @Published var selectedTab: AppTab = .summary
     @Published var displayMode: GalleryDisplayMode = .grid {
         didSet {
             guard displayMode != oldValue else { return }
@@ -147,6 +172,10 @@ final class GalleryViewModel: ObservableObject {
         MediaSizeFormatter.string(fromByteCount: localScannedBytes)
     }
 
+    var formattedLifetimeFreedSize: String {
+        MediaSizeFormatter.string(fromByteCount: lifetimeFreedBytes)
+    }
+
     var selectedCount: Int {
         selectedItemIDs.count
     }
@@ -185,8 +214,11 @@ final class GalleryViewModel: ObservableObject {
         return DateRangeFilter(startDate: minDate, endDate: maxDate)
     }
 
+    private static let lifetimeFreedStorageKey = "lifetimeSpaceFreedBytes"
+
     private let photoService: PhotoLibraryServicing
     private let thumbnailLoader: ThumbnailLoading
+    private let userDefaults: UserDefaults
     private let taskStore = TaskStore()
     private var hasAppeared = false
     private var suppressNextObserverRescan = false
@@ -197,11 +229,14 @@ final class GalleryViewModel: ObservableObject {
 
     init(
         photoService: PhotoLibraryServicing,
-        thumbnailLoader: ThumbnailLoading
+        thumbnailLoader: ThumbnailLoading,
+        userDefaults: UserDefaults = .standard
     ) {
         self.photoService = photoService
         self.thumbnailLoader = thumbnailLoader
+        self.userDefaults = userDefaults
         self.authorizationState = photoService.currentAuthorizationState()
+        self.lifetimeFreedBytes = Int64(max(0, userDefaults.double(forKey: Self.lifetimeFreedStorageKey)))
     }
 
     convenience init() {
@@ -281,7 +316,10 @@ final class GalleryViewModel: ObservableObject {
                 let filteredBytes = filtered.reduce(into: Int64(0)) { $0 += $1.fileSize }
                 let segments = FilterCriteria.storageSegments(from: filtered)
                 let nextSections = activeCriteria.buildSections(from: filtered)
-                return (filtered, filteredBytes, segments, nextSections)
+                let allSegments = FilterCriteria.storageSegments(from: cachedItems)
+                let months = FilterCriteria.topHeaviestMonths(from: cachedItems, limit: 3)
+                let cleanup = FilterCriteria.quickCleanupStats(from: cachedItems)
+                return (filtered, filteredBytes, segments, nextSections, allSegments, months, cleanup)
             }.value
 
             self.isHydratingCache = false
@@ -290,6 +328,9 @@ final class GalleryViewModel: ObservableObject {
             if self.items.isEmpty {
                 self.items = cachedItems
                 self.recomputeLibraryTotals()
+                self.librarySegments = prepared.4
+                self.topHeaviestMonths = prepared.5
+                self.quickCleanupStats = prepared.6
                 if self.criteria == activeCriteria {
                     self.filteredItems = prepared.0
                     self.filteredTotalBytes = prepared.1
@@ -392,6 +433,39 @@ final class GalleryViewModel: ObservableObject {
 
     // MARK: - Filter Mutations
 
+    func openBigVideosInExplorer() {
+        Haptics.selectionChanged()
+        var next = criteria
+        next.dateRange = nil
+        next.mediaType = .videos
+        next.sizeFilter = .over50MB
+        next.sortOrder = .largestFirst
+        criteria = next
+        selectedTab = .explore
+    }
+
+    func openScreenshotsAndRecordingsInExplorer() {
+        Haptics.selectionChanged()
+        var next = criteria
+        next.dateRange = nil
+        next.mediaType = .screenshotsAndRecordings
+        next.sizeFilter = .all
+        next.sortOrder = .largestFirst
+        criteria = next
+        selectedTab = .explore
+    }
+
+    func openMonthInExplorer(_ month: MonthStorageSummary) {
+        Haptics.selectionChanged()
+        var next = criteria
+        next.mediaType = .all
+        next.sizeFilter = .all
+        next.dateRange = DateRangeFilter(startDate: month.startDate, endDate: month.endDate)
+        next.sortOrder = .largestFirst
+        criteria = next
+        selectedTab = .explore
+    }
+
     func setTimeGroupingMode(_ mode: TimeGroupingMode) {
         guard criteria.timeGroupingMode != mode else { return }
         Haptics.selectionChanged()
@@ -424,34 +498,28 @@ final class GalleryViewModel: ObservableObject {
         criteria.sortOrder = order
     }
 
-    func applySmartShortcut(_ shortcut: SmartCleanupShortcut) {
+    func applyExplorerQuickPill(_ pill: ExplorerQuickPill) {
         Haptics.selectionChanged()
         var next = criteria
         next.dateRange = nil
-        switch shortcut {
+        switch pill {
         case .all:
             next.mediaType = .all
             next.sizeFilter = .all
-        case .bigVideos:
+        case .videos:
             next.mediaType = .videos
-            next.sizeFilter = .over50MB
+            next.sizeFilter = .all
             next.sortOrder = .largestFirst
-        case .hugeFiles:
-            next.mediaType = .all
-            next.sizeFilter = .over100MB
-            next.sortOrder = .largestFirst
-        case .screenshots:
-            next.mediaType = .screenshots
-            next.sizeFilter = .all
-        case .screenRecordings:
-            next.mediaType = .screenRecordings
-            next.sizeFilter = .all
-        case .livePhotos:
-            next.mediaType = .livePhotos
-            next.sizeFilter = .all
         case .photos:
             next.mediaType = .photos
             next.sizeFilter = .all
+        case .screenshots:
+            next.mediaType = .screenshots
+            next.sizeFilter = .all
+        case .over100MB:
+            next.mediaType = .all
+            next.sizeFilter = .over100MB
+            next.sortOrder = .largestFirst
         }
         criteria = next
     }
@@ -573,7 +641,9 @@ final class GalleryViewModel: ObservableObject {
             }
 
             recomputeLibraryTotals()
+            recomputeSummaryAnalytics()
             recomputeFilteredState()
+            recordLifetimeFreedBytes(freedBytes)
             showFreedToast(bytes: freedBytes)
             Haptics.notifySuccess()
             return true
@@ -725,6 +795,7 @@ final class GalleryViewModel: ObservableObject {
             iCloudOnlyCount = snapshot.items.reduce(into: 0) { count, item in
                 if !item.isLocallyAvailable { count += 1 }
             }
+            recomputeSummaryAnalytics()
             recomputeFilteredState()
         }
 
@@ -757,10 +828,41 @@ final class GalleryViewModel: ObservableObject {
         filteredItems = []
         sections = []
         storageSegments = []
+        librarySegments = []
+        topHeaviestMonths = []
+        quickCleanupStats = .empty
         filteredTotalBytes = 0
         iCloudOnlyCount = 0
         selectedItemIDs.removeAll()
         isSelectionMode = false
+    }
+
+    private func recomputeSummaryAnalytics() {
+        let snapshotItems = items
+        if snapshotItems.count <= 1200 {
+            librarySegments = FilterCriteria.storageSegments(from: snapshotItems)
+            topHeaviestMonths = FilterCriteria.topHeaviestMonths(from: snapshotItems, limit: 3)
+            quickCleanupStats = FilterCriteria.quickCleanupStats(from: snapshotItems)
+            return
+        }
+
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let segments = FilterCriteria.storageSegments(from: snapshotItems)
+            let months = FilterCriteria.topHeaviestMonths(from: snapshotItems, limit: 3)
+            let stats = FilterCriteria.quickCleanupStats(from: snapshotItems)
+            await MainActor.run {
+                guard let self = self, self.items.count == snapshotItems.count else { return }
+                self.librarySegments = segments
+                self.topHeaviestMonths = months
+                self.quickCleanupStats = stats
+            }
+        }
+    }
+
+    private func recordLifetimeFreedBytes(_ addedBytes: Int64) {
+        guard addedBytes > 0 else { return }
+        lifetimeFreedBytes += addedBytes
+        userDefaults.set(Double(lifetimeFreedBytes), forKey: Self.lifetimeFreedStorageKey)
     }
 
     private func recomputeLibraryTotals() {

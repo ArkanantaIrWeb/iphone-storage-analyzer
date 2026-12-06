@@ -12,17 +12,17 @@ struct MediaSectionHeaderView: View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(section.title)
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundColor(.primary)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
 
                 HStack(spacing: 4) {
                     Text("\(section.items.count) item")
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        .font(.caption.monospacedDigit())
                     Text("·")
                     Text(section.formattedTotalSize)
-                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                        .font(.caption.bold().monospacedDigit())
                 }
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
             }
 
             Spacer()
@@ -30,21 +30,20 @@ struct MediaSectionHeaderView: View {
             if showSelectAll {
                 Button(action: onToggleSelectAll) {
                     Text(isAllSelected ? "Batal Semua" : "Pilih Semua")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(Color(UIColor.systemBlue))
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.blue)
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(Color(UIColor.systemGroupedBackground).opacity(0.96))
+        .background(.ultraThinMaterial)
     }
 }
 
-/// Adaptive square grid cell (3, 4, or 5 columns) with Apple Photos interaction:
-/// Tap opens Quick Preview when not selecting (or toggles selection when selecting);
-/// Long-press enters selection mode (or opens Quick Preview while selecting).
+/// Edge-to-edge square grid cell (0pt corner radius, max 2 micro-indicators:
+/// bottom-right size/duration pill + top-right selection checkmark only when selected).
 struct MediaGridCellView: View {
     let item: MediaItem
     let isSelected: Bool
@@ -55,10 +54,18 @@ struct MediaGridCellView: View {
     let cancelRequest: (PHImageRequestID) -> Void
     let onTap: () -> Void
     let onLongPress: () -> Void
-    let onPreview: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isCompactDensity: Bool {
         gridDensity == .five
+    }
+
+    private var bottomRightBadgeText: String {
+        if let duration = item.formattedDuration, !isCompactDensity {
+            return "\(duration) · \(item.formattedFileSize)"
+        }
+        return item.formattedFileSize
     }
 
     var body: some View {
@@ -68,25 +75,17 @@ struct MediaGridCellView: View {
                 MediaThumbnailView(
                     item: item,
                     targetSize: targetSize,
-                    cornerRadius: isSelected ? 8 : 0,
+                    cornerRadius: 0,
                     loadThumbnail: loadThumbnail,
                     cancelRequest: cancelRequest
                 )
             )
             .clipped()
             .overlay(
-                Color(UIColor.systemBlue).opacity(isSelected ? 0.16 : 0)
-                    .clipShape(RoundedRectangle(cornerRadius: isSelected ? 8 : 0, style: .continuous))
+                Color.blue.opacity(isSelected ? 0.22 : 0)
             )
-            .overlay(topOverlay, alignment: .top)
-            .overlay(bottomOverlay, alignment: .bottom)
-            .overlay(
-                RoundedRectangle(cornerRadius: isSelected ? 8 : 0, style: .continuous)
-                    .stroke(
-                        isSelected ? Color(UIColor.systemBlue) : Color.clear,
-                        lineWidth: isCompactDensity ? 2 : 2.5
-                    )
-            )
+            .overlay(selectionCheckmarkOverlay, alignment: .topTrailing)
+            .overlay(bottomRightSizePill, alignment: .bottomTrailing)
             .background(
                 GeometryReader { proxy in
                     Color.clear.preference(
@@ -95,93 +94,40 @@ struct MediaGridCellView: View {
                     )
                 }
             )
-            .scaleEffect(isSelected ? 0.92 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.74), value: isSelected)
+            .scaleEffect(isSelected && !reduceMotion ? 0.94 : 1.0)
+            .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.78), value: isSelected)
             .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(item.kind.indonesianShortName), \(item.formattedFileSize)")
+            .accessibilityAddTraits(.isButton)
             .onTapGesture(perform: onTap)
             .onLongPressGesture(minimumDuration: 0.32, perform: onLongPress)
     }
 
-    private var topOverlay: some View {
-        HStack {
-            if item.kind == .video || item.kind == .screenRecording, let duration = item.formattedDuration {
-                HStack(spacing: 3) {
-                    Image(systemName: item.kind == .screenRecording ? "record.circle" : "play.fill")
-                        .font(.system(size: isCompactDensity ? 7 : 8, weight: .bold))
-                    Text(duration)
-                        .font(.system(size: isCompactDensity ? 8.5 : 10, weight: .semibold).monospacedDigit())
-                }
-                .foregroundColor(.white)
-                .padding(.horizontal, isCompactDensity ? 4 : 5)
-                .padding(.vertical, 2)
-                .background(Color.black.opacity(0.55))
-                .clipShape(Capsule())
-            } else if item.kind == .livePhoto && !isCompactDensity {
-                Image(systemName: "livephoto")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(.white)
-                    .padding(4)
-                    .background(Color.black.opacity(0.5))
-                    .clipShape(Circle())
-            } else if !item.isLocallyAvailable && !isCompactDensity {
-                Image(systemName: "icloud")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(.white)
-                    .padding(4)
-                    .background(Color.black.opacity(0.5))
-                    .clipShape(Circle())
-            }
-
-            Spacer()
-
-            if isSelectionMode || isSelected {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: isCompactDensity ? 16 : 20, weight: .semibold))
-                    .foregroundColor(isSelected ? Color(UIColor.systemBlue) : .white)
-                    .background(
-                        Circle()
-                            .fill(isSelected ? Color.white : Color.black.opacity(0.35))
-                            .padding(2)
-                    )
-                    .scaleEffect(isSelected ? 1.05 : 1.0)
-                    .transition(.scale.combined(with: .opacity))
-            }
+    @ViewBuilder
+    private var selectionCheckmarkOverlay: some View {
+        if isSelected {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: isCompactDensity ? 17 : 21, weight: .semibold))
+                .foregroundStyle(.white, Color.blue)
+                .padding(isCompactDensity ? 4 : 6)
+                .transition(.scale.combined(with: .opacity))
         }
-        .padding(isCompactDensity ? 3 : 5)
     }
 
-    private var bottomOverlay: some View {
-        HStack(alignment: .bottom) {
-            if isSelectionMode && !isCompactDensity {
-                Button(action: onPreview) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundColor(.white)
-                        .padding(5)
-                        .background(Color.black.opacity(0.58))
-                        .clipShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .contentShape(Circle())
-                .accessibilityLabel("Pratinjau \(item.kind.indonesianShortName)")
-            }
-
-            Spacer(minLength: 2)
-
-            Text(item.formattedFileSize)
-                .font(.system(size: isCompactDensity ? 8.5 : 10, weight: .semibold).monospacedDigit())
-                .foregroundColor(.white)
-                .padding(.horizontal, isCompactDensity ? 4.5 : 6)
-                .padding(.vertical, isCompactDensity ? 2 : 3)
-                .background(Color.black.opacity(0.68))
-                .clipShape(Capsule())
-        }
-        .padding(isCompactDensity ? 3 : 5)
+    private var bottomRightSizePill: some View {
+        Text(bottomRightBadgeText)
+            .font(.system(size: isCompactDensity ? 9 : 10, weight: .semibold).monospacedDigit())
+            .foregroundStyle(.white)
+            .padding(.horizontal, isCompactDensity ? 4.5 : 6)
+            .padding(.vertical, 2.5)
+            .background(Color.black.opacity(0.65))
+            .clipShape(Capsule())
+            .padding(isCompactDensity ? 3 : 5)
     }
 }
 
-/// Detailed list row displaying resolution, duration, date, storage location, file size,
-/// and natural tap/long-press behavior matching Apple Photos.
+/// Clean native list row for Detailed List display mode.
 struct MediaDetailedRowView: View {
     let item: MediaItem
     let isSelected: Bool
@@ -191,7 +137,6 @@ struct MediaDetailedRowView: View {
     let cancelRequest: (PHImageRequestID) -> Void
     let onTap: () -> Void
     let onLongPress: () -> Void
-    let onPreview: () -> Void
 
     private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -204,98 +149,76 @@ struct MediaDetailedRowView: View {
         HStack(spacing: 12) {
             if isSelectionMode || isSelected {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 22))
-                    .foregroundColor(isSelected ? Color(UIColor.systemBlue) : Color(UIColor.tertiaryLabel))
+                    .font(.title3)
+                    .foregroundStyle(isSelected ? Color.blue : Color(UIColor.tertiaryLabel))
             }
 
             MediaThumbnailView(
                 item: item,
                 targetSize: thumbnailSize,
-                cornerRadius: 8,
+                cornerRadius: 6,
                 loadThumbnail: loadThumbnail,
                 cancelRequest: cancelRequest
             )
             .frame(width: thumbnailSize.width, height: thumbnailSize.height)
-            .overlay(
-                Button(action: onPreview) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundColor(.white)
-                        .padding(4)
-                        .background(Color.black.opacity(0.62))
-                        .clipShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .padding(3)
-                .opacity(isSelectionMode ? 1 : 0),
-                alignment: .bottomTrailing
-            )
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Label(item.kind.indonesianShortName, systemImage: item.kind.systemImageName)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.primary)
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
 
                     Spacer()
 
                     Text(item.formattedFileSize)
-                        .font(.system(size: 15, weight: .bold).monospacedDigit())
-                        .foregroundColor(.primary)
+                        .font(.subheadline.bold().monospacedDigit())
+                        .foregroundStyle(.primary)
                 }
 
                 HStack(spacing: 6) {
                     if !item.formattedDimensions.isEmpty {
                         Text(item.formattedDimensions)
-                            .font(.system(size: 12).monospacedDigit())
-                            .foregroundColor(.secondary)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
 
                     if let duration = item.formattedDuration {
                         Text("· \(duration)")
-                            .font(.system(size: 12).monospacedDigit())
-                            .foregroundColor(.secondary)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
                 }
 
                 HStack(spacing: 6) {
                     if let date = item.creationDate {
                         Text(Self.dateFormatter.string(from: date))
-                            .font(.system(size: 11))
-                            .foregroundColor(.secondary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
 
                     Spacer()
 
-                    HStack(spacing: 3) {
-                        Image(systemName: item.isLocallyAvailable ? "iphone" : "icloud")
-                            .font(.system(size: 10, weight: .semibold))
-                        Text(item.isLocallyAvailable ? "Di iPhone" : "iCloud")
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                    .foregroundColor(item.isLocallyAvailable ? Color(UIColor.systemGreen) : Color(UIColor.systemBlue))
+                    Label(
+                        item.isLocallyAvailable ? "Di iPhone" : "iCloud",
+                        systemImage: item.isLocallyAvailable ? "iphone" : "icloud"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(item.isLocallyAvailable ? .green : .blue)
                 }
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(
-                    isSelected
-                        ? Color(UIColor.systemBlue).opacity(0.10)
-                        : Color(UIColor.secondarySystemGroupedBackground)
-                )
+            isSelected
+                ? Color.blue.opacity(0.08)
+                : Color(UIColor.secondarySystemGroupedBackground)
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(isSelected ? Color(UIColor.systemBlue).opacity(0.55) : Color.clear, lineWidth: 1.25)
-        )
-        .scaleEffect(isSelected ? 0.985 : 1.0)
-        .animation(.spring(response: 0.24, dampingFraction: 0.75), value: isSelected)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
         .onTapGesture(perform: onTap)
         .onLongPressGesture(minimumDuration: 0.32, perform: onLongPress)
     }

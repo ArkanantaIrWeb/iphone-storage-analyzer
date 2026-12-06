@@ -6,6 +6,18 @@ import XCTest
 
 @MainActor
 final class GalleryViewModelTests: XCTestCase {
+    private let lifetimeFreedDefaultsKey = "lifetimeSpaceFreedBytes"
+
+    override func setUp() async throws {
+        try await super.setUp()
+        UserDefaults.standard.removeObject(forKey: lifetimeFreedDefaultsKey)
+    }
+
+    override func tearDown() async throws {
+        UserDefaults.standard.removeObject(forKey: lifetimeFreedDefaultsKey)
+        try await super.tearDown()
+    }
+
     func testAuthorizationStateMapping() {
         XCTAssertEqual(PhotoAuthorizationState(status: .notDetermined), .notDetermined)
         XCTAssertEqual(PhotoAuthorizationState(status: .restricted), .restricted)
@@ -165,29 +177,35 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.selectedTotalBytes, 1_404_000_000)
         XCTAssertEqual(viewModel.selectedItemsSortedBySize.map(\.id), ["v1", "v2", "s1"])
 
-        // Execute deletion and verify local state updates immediately with toast feedback
+        // Execute deletion and verify local state updates immediately with toast feedback & lifetime freed total
         let deleted = await viewModel.deleteSelectedItems()
         XCTAssertTrue(deleted)
         XCTAssertEqual(viewModel.selectedCount, 0)
         XCTAssertEqual(viewModel.items.map(\.id), ["p1"])
         XCTAssertEqual(viewModel.totalScannedBytes, 5_000_000)
+        XCTAssertEqual(viewModel.lifetimeFreedBytes, 1_404_000_000)
         XCTAssertNotNil(viewModel.freedToastMessage)
         XCTAssertTrue(viewModel.freedToastMessage?.contains("Berhasil mengosongkan") == true)
     }
 
-    func testSmartCleanupShortcuts() async {
+    func testExplorerQuickPillsAndDashboardNavigation() async {
+        let calendar = Calendar(identifier: .gregorian)
+        let dec5 = calendar.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 12))!
+        let nov10 = calendar.date(from: DateComponents(year: 2026, month: 11, day: 10, hour: 12))!
+
         let mockService = MockPhotoLibraryService(initialState: .authorized)
-        let bigVideo = MediaItem(id: "bv", kind: .video, fileSize: 120_000_000, isLocallyAvailable: true)
-        let smallVideo = MediaItem(id: "sv", kind: .video, fileSize: 12_000_000, isLocallyAvailable: true)
-        let screenshot = MediaItem(id: "sc", kind: .screenshot, fileSize: 2_000_000, isLocallyAvailable: true)
+        let bigVideo = MediaItem(id: "bv", kind: .video, fileSize: 120_000_000, isLocallyAvailable: true, creationDate: nov10)
+        let smallVideo = MediaItem(id: "sv", kind: .video, fileSize: 12_000_000, isLocallyAvailable: true, creationDate: dec5)
+        let screenshot = MediaItem(id: "sc", kind: .screenshot, fileSize: 2_000_000, isLocallyAvailable: true, creationDate: dec5)
+        let recording = MediaItem(id: "sr", kind: .screenRecording, fileSize: 30_000_000, isLocallyAvailable: true, creationDate: dec5)
 
         mockService.snapshotsToEmit = [
             LibraryScanSnapshot(
-                items: [bigVideo, smallVideo, screenshot],
-                scannedCount: 3,
-                totalCount: 3,
-                totalBytes: 134_000_000,
-                localBytes: 134_000_000,
+                items: [bigVideo, smallVideo, screenshot, recording],
+                scannedCount: 4,
+                totalCount: 4,
+                totalBytes: 164_000_000,
+                localBytes: 164_000_000,
                 isCompleted: true
             )
         ]
@@ -200,14 +218,52 @@ final class GalleryViewModelTests: XCTestCase {
         viewModel.startScan()
         try? await Task.sleep(nanoseconds: 150_000_000)
 
-        viewModel.applySmartShortcut(.bigVideos)
-        XCTAssertEqual(viewModel.filteredItems.map(\.id), ["bv"])
+        // Dashboard analytics: quick cleanup counts and heaviest months
+        XCTAssertEqual(viewModel.quickCleanupStats.bigVideoCount, 1)
+        XCTAssertEqual(viewModel.quickCleanupStats.bigVideoBytes, 120_000_000)
+        XCTAssertEqual(viewModel.quickCleanupStats.screenshotAndRecordingCount, 2)
+        XCTAssertEqual(viewModel.quickCleanupStats.screenshotAndRecordingBytes, 32_000_000)
+        XCTAssertEqual(viewModel.topHeaviestMonths.count, 2)
+        XCTAssertEqual(viewModel.topHeaviestMonths.first?.totalBytes, 120_000_000)
 
-        viewModel.applySmartShortcut(.screenshots)
+        // Adaptive iPhone vs iPad column counts
+        XCTAssertEqual(GridDensity.three.columnCount(for: .compact), 3)
+        XCTAssertEqual(GridDensity.four.columnCount(for: .compact), 4)
+        XCTAssertEqual(GridDensity.five.columnCount(for: .compact), 5)
+        XCTAssertEqual(GridDensity.three.columnCount(for: .regular), 5)
+        XCTAssertEqual(GridDensity.four.columnCount(for: .regular), 6)
+        XCTAssertEqual(GridDensity.five.columnCount(for: .regular), 8)
+
+        // Quick pills
+        viewModel.applyExplorerQuickPill(.videos)
+        XCTAssertEqual(viewModel.filteredItems.map(\.id), ["bv", "sv"])
+
+        viewModel.applyExplorerQuickPill(.screenshots)
         XCTAssertEqual(viewModel.filteredItems.map(\.id), ["sc"])
 
-        viewModel.applySmartShortcut(.all)
-        XCTAssertEqual(viewModel.filteredItems.count, 3)
+        viewModel.applyExplorerQuickPill(.over100MB)
+        XCTAssertEqual(viewModel.filteredItems.map(\.id), ["bv"])
+
+        viewModel.applyExplorerQuickPill(.all)
+        XCTAssertEqual(viewModel.filteredItems.count, 4)
+
+        // Dashboard navigation jumps to Explorer with appropriate filter
+        viewModel.selectedTab = .summary
+        viewModel.openBigVideosInExplorer()
+        XCTAssertEqual(viewModel.selectedTab, .explore)
+        XCTAssertEqual(viewModel.filteredItems.map(\.id), ["bv"])
+
+        viewModel.selectedTab = .summary
+        viewModel.openScreenshotsAndRecordingsInExplorer()
+        XCTAssertEqual(viewModel.selectedTab, .explore)
+        XCTAssertEqual(Set(viewModel.filteredItems.map(\.id)), Set(["sc", "sr"]))
+
+        if let heaviestMonth = viewModel.topHeaviestMonths.first {
+            viewModel.selectedTab = .summary
+            viewModel.openMonthInExplorer(heaviestMonth)
+            XCTAssertEqual(viewModel.selectedTab, .explore)
+            XCTAssertEqual(viewModel.filteredItems.map(\.id), ["bv"])
+        }
     }
 
     func testMetadataFormattingAndDisplayModeCacheEviction() {

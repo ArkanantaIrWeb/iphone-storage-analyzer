@@ -1,24 +1,51 @@
 import SwiftUI
 
-/// Root container enforcing iOS 15.0 `NavigationView` stack navigation and authorization routing.
+/// Root container enforcing iOS 15.0 authorization routing and the 3-tab Apple HIG architecture.
 struct ContentView: View {
     @ObservedObject var viewModel: GalleryViewModel
 
     var body: some View {
-        NavigationView {
-            Group {
-                if viewModel.authorizationState.canAccessLibrary {
-                    GalleryView(viewModel: viewModel)
-                } else {
+        Group {
+            if viewModel.authorizationState.canAccessLibrary {
+                TabView(selection: $viewModel.selectedTab) {
+                    NavigationView {
+                        SummaryCockpitView(viewModel: viewModel)
+                    }
+                    .navigationViewStyle(.stack)
+                    .tabItem {
+                        Label("Ringkasan", systemImage: "chart.pie.fill")
+                    }
+                    .tag(AppTab.summary)
+
+                    NavigationView {
+                        GalleryView(viewModel: viewModel)
+                    }
+                    .navigationViewStyle(.stack)
+                    .tabItem {
+                        Label("Jelajah", systemImage: "photo.on.rectangle.angled")
+                    }
+                    .tag(AppTab.explore)
+
+                    NavigationView {
+                        SwipeTriageView(viewModel: viewModel)
+                    }
+                    .navigationViewStyle(.stack)
+                    .tabItem {
+                        Label("Swipe", systemImage: "rectangle.stack.fill")
+                    }
+                    .tag(AppTab.swipe)
+                }
+            } else {
+                NavigationView {
                     PermissionView(
                         authorizationState: viewModel.authorizationState,
                         onRequestAccess: viewModel.requestAuthorization,
                         onOpenSettings: viewModel.openAppSettings
                     )
                 }
+                .navigationViewStyle(.stack)
             }
         }
-        .navigationViewStyle(.stack)
         .onAppear {
             viewModel.onAppear()
         }

@@ -150,6 +150,7 @@ enum MediaTypeFilter: String, CaseIterable, Identifiable, Equatable {
     case photos
     case screenshots
     case screenRecordings
+    case screenshotsAndRecordings
     case livePhotos
 
     var id: String { rawValue }
@@ -157,17 +158,19 @@ enum MediaTypeFilter: String, CaseIterable, Identifiable, Equatable {
     var title: String {
         switch self {
         case .all:
-            return "All"
+            return "Semua"
         case .videos:
-            return "Videos"
+            return "Video"
         case .photos:
-            return "Photos"
+            return "Foto"
         case .screenshots:
-            return "Screenshots"
+            return "Screenshot"
         case .screenRecordings:
-            return "Screen Recordings"
+            return "Rekam Layar"
+        case .screenshotsAndRecordings:
+            return "Screenshot & Rekam"
         case .livePhotos:
-            return "Live Photos"
+            return "Live Photo"
         }
     }
 
@@ -183,6 +186,8 @@ enum MediaTypeFilter: String, CaseIterable, Identifiable, Equatable {
             return "camera.viewfinder"
         case .screenRecordings:
             return "record.circle"
+        case .screenshotsAndRecordings:
+            return "camera.viewfinder"
         case .livePhotos:
             return "livephoto"
         }
@@ -200,6 +205,8 @@ enum MediaTypeFilter: String, CaseIterable, Identifiable, Equatable {
             return item.kind == .screenshot
         case .screenRecordings:
             return item.kind == .screenRecording
+        case .screenshotsAndRecordings:
+            return item.kind == .screenshot || item.kind == .screenRecording
         case .livePhotos:
             return item.kind == .livePhoto
         }
@@ -346,6 +353,49 @@ struct StorageSegment: Identifiable, Equatable {
     }
 }
 
+/// Aggregated monthly storage entry for the Dashboard Cockpit "Berdasarkan Bulan" section.
+struct MonthStorageSummary: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let startDate: Date
+    let endDate: Date
+    let itemCount: Int
+    let totalBytes: Int64
+
+    var formattedSize: String {
+        MediaSizeFormatter.string(fromByteCount: totalBytes)
+    }
+}
+
+/// Live counts and sizes powering the Dashboard "Pembersihan Cepat" rows.
+struct QuickCleanupStats: Equatable {
+    let bigVideoCount: Int
+    let bigVideoBytes: Int64
+    let screenshotAndRecordingCount: Int
+    let screenshotAndRecordingBytes: Int64
+    let totalReclaimableEstimateBytes: Int64
+
+    static let empty = QuickCleanupStats(
+        bigVideoCount: 0,
+        bigVideoBytes: 0,
+        screenshotAndRecordingCount: 0,
+        screenshotAndRecordingBytes: 0,
+        totalReclaimableEstimateBytes: 0
+    )
+
+    var formattedBigVideoSize: String {
+        MediaSizeFormatter.string(fromByteCount: bigVideoBytes)
+    }
+
+    var formattedScreenshotAndRecordingSize: String {
+        MediaSizeFormatter.string(fromByteCount: screenshotAndRecordingBytes)
+    }
+
+    var formattedReclaimableEstimate: String {
+        MediaSizeFormatter.string(fromByteCount: totalReclaimableEstimateBytes)
+    }
+}
+
 /// Pure, testable multi-dimensional filtering, sorting, and grouping engine.
 struct FilterCriteria: Equatable {
     var timeGroupingMode: TimeGroupingMode = .allDates
@@ -472,6 +522,68 @@ struct FilterCriteria: Equatable {
             guard count > 0 else { return nil }
             let fraction = grandTotal > 0 ? Double(bytes) / Double(grandTotal) : 0
             return StorageSegment(kind: kind, bytes: bytes, count: count, fraction: fraction)
+        }
+    }
+
+    static func quickCleanupStats(from items: [MediaItem]) -> QuickCleanupStats {
+        let bigVideoThreshold = Int64(50 * SizeFilter.bytesPerMB)
+        var bigVideoCount = 0
+        var bigVideoBytes: Int64 = 0
+        var srCount = 0
+        var srBytes: Int64 = 0
+
+        for item in items {
+            if item.kind == .video && item.fileSize > bigVideoThreshold {
+                bigVideoCount += 1
+                bigVideoBytes += item.fileSize
+            }
+            if item.kind == .screenshot || item.kind == .screenRecording {
+                srCount += 1
+                srBytes += item.fileSize
+            }
+        }
+
+        return QuickCleanupStats(
+            bigVideoCount: bigVideoCount,
+            bigVideoBytes: bigVideoBytes,
+            screenshotAndRecordingCount: srCount,
+            screenshotAndRecordingBytes: srBytes,
+            totalReclaimableEstimateBytes: bigVideoBytes + srBytes
+        )
+    }
+
+    static func topHeaviestMonths(
+        from items: [MediaItem],
+        limit: Int = 3,
+        calendar: Calendar = .current
+    ) -> [MonthStorageSummary] {
+        var buckets: [Date: (count: Int, bytes: Int64)] = [:]
+
+        for item in items {
+            guard let date = item.creationDate else { continue }
+            let components = calendar.dateComponents([.year, .month], from: date)
+            guard let monthStart = calendar.date(from: components) else { continue }
+            let existing = buckets[monthStart] ?? (0, 0)
+            buckets[monthStart] = (existing.count + 1, existing.bytes + item.fileSize)
+        }
+
+        let sorted = buckets.sorted { lhs, rhs in
+            if lhs.value.bytes != rhs.value.bytes {
+                return lhs.value.bytes > rhs.value.bytes
+            }
+            return lhs.key > rhs.key
+        }
+
+        return sorted.prefix(limit).map { monthStart, stats in
+            let monthEnd = calendar.date(byAdding: DateComponents(month: 1, second: -1), to: monthStart) ?? monthStart
+            return MonthStorageSummary(
+                id: "month-\(Int(monthStart.timeIntervalSince1970))",
+                title: monthFormatter.string(from: monthStart),
+                startDate: monthStart,
+                endDate: monthEnd,
+                itemCount: stats.count,
+                totalBytes: stats.bytes
+            )
         }
     }
 

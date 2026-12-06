@@ -1,67 +1,174 @@
 import SwiftUI
 
-/// Compact start-to-end date range picker sheet compatible with iOS 15.0+.
-struct DateRangeSheetView: View {
+/// Native `.insetGrouped` multi-dimensional filter sheet (size range, date range, media type, and Local vs iCloud).
+struct ExplorerFilterSheetView: View {
     @Environment(\.dismiss) private var dismiss
 
+    @State private var selectedSizePreset: SizePresetChoice
+    @State private var minMBText: String
+    @State private var maxMBText: String
+    @State private var useDateRange: Bool
     @State private var startDate: Date
     @State private var endDate: Date
-    private let hasExistingRange: Bool
-    private let onApply: (DateRangeFilter?) -> Void
+    @State private var selectedMediaType: MediaTypeFilter
+    @State private var localOnly: Bool
+
+    private let onApply: (FilterCriteria) -> Void
+    private let baseCriteria: FilterCriteria
+
+    private enum SizePresetChoice: Hashable {
+        case all
+        case over10MB
+        case over50MB
+        case over100MB
+        case over500MB
+        case over1GB
+        case custom
+    }
 
     init(
-        initialRange: DateRangeFilter,
-        hasExistingRange: Bool,
-        onApply: @escaping (DateRangeFilter?) -> Void
+        criteria: FilterCriteria,
+        defaultDateBounds: DateRangeFilter,
+        onApply: @escaping (FilterCriteria) -> Void
     ) {
-        _startDate = State(initialValue: min(initialRange.startDate, initialRange.endDate))
-        _endDate = State(initialValue: max(initialRange.startDate, initialRange.endDate))
-        self.hasExistingRange = hasExistingRange
+        self.baseCriteria = criteria
         self.onApply = onApply
+
+        switch criteria.sizeFilter {
+        case .all:
+            _selectedSizePreset = State(initialValue: .all)
+            _minMBText = State(initialValue: "")
+            _maxMBText = State(initialValue: "")
+        case .over10MB:
+            _selectedSizePreset = State(initialValue: .over10MB)
+            _minMBText = State(initialValue: "")
+            _maxMBText = State(initialValue: "")
+        case .over50MB:
+            _selectedSizePreset = State(initialValue: .over50MB)
+            _minMBText = State(initialValue: "")
+            _maxMBText = State(initialValue: "")
+        case .over100MB:
+            _selectedSizePreset = State(initialValue: .over100MB)
+            _minMBText = State(initialValue: "")
+            _maxMBText = State(initialValue: "")
+        case .over500MB:
+            _selectedSizePreset = State(initialValue: .over500MB)
+            _minMBText = State(initialValue: "")
+            _maxMBText = State(initialValue: "")
+        case .over1GB:
+            _selectedSizePreset = State(initialValue: .over1GB)
+            _minMBText = State(initialValue: "")
+            _maxMBText = State(initialValue: "")
+        case .custom(let minMB, let maxMB):
+            _selectedSizePreset = State(initialValue: .custom)
+            _minMBText = State(initialValue: minMB.map { Self.formatMB($0) } ?? "")
+            _maxMBText = State(initialValue: maxMB.map { Self.formatMB($0) } ?? "")
+        }
+
+        let initialBounds = criteria.dateRange ?? defaultDateBounds
+        _useDateRange = State(initialValue: criteria.dateRange != nil)
+        _startDate = State(initialValue: min(initialBounds.startDate, initialBounds.endDate))
+        _endDate = State(initialValue: max(initialBounds.startDate, initialBounds.endDate))
+        _selectedMediaType = State(initialValue: criteria.mediaType)
+        _localOnly = State(initialValue: criteria.storageLocation == .localOnly)
     }
 
     var body: some View {
         NavigationView {
             Form {
                 Section {
-                    DatePicker(
-                        "Dari",
-                        selection: $startDate,
-                        in: ...endDate,
-                        displayedComponents: [.date]
-                    )
-                    .datePickerStyle(.compact)
+                    Picker("Tipe Media", selection: $selectedMediaType) {
+                        ForEach(MediaTypeFilter.allCases) { type in
+                            Text(type.title).tag(type)
+                        }
+                    }
 
-                    DatePicker(
-                        "Sampai",
-                        selection: $endDate,
-                        in: startDate...,
-                        displayedComponents: [.date]
-                    )
-                    .datePickerStyle(.compact)
+                    Toggle("Hanya File di iPhone (Tanpa iCloud)", isOn: $localOnly)
                 } header: {
-                    Text("Rentang Tanggal Dibuat")
-                } footer: {
-                    Text("Menampilkan semua foto dan video dari awal tanggal pertama hingga akhir tanggal terakhir.")
+                    Text("Media & Lokasi")
                 }
 
-                if hasExistingRange {
-                    Section {
-                        Button(role: .destructive) {
-                            onApply(nil)
-                            dismiss()
-                        } label: {
-                            HStack {
-                                Spacer()
-                                Text("Hapus Filter Tanggal")
-                                    .foregroundColor(Color(UIColor.systemRed))
-                                Spacer()
-                            }
+                Section {
+                    Picker("Batas Ukuran", selection: $selectedSizePreset) {
+                        Text("Semua Ukuran").tag(SizePresetChoice.all)
+                        Text("> 10 MB").tag(SizePresetChoice.over10MB)
+                        Text("> 50 MB").tag(SizePresetChoice.over50MB)
+                        Text("> 100 MB").tag(SizePresetChoice.over100MB)
+                        Text("> 500 MB").tag(SizePresetChoice.over500MB)
+                        Text("> 1 GB").tag(SizePresetChoice.over1GB)
+                        Text("Rentang Khusus (MB)").tag(SizePresetChoice.custom)
+                    }
+
+                    if selectedSizePreset == .custom {
+                        HStack {
+                            Text("Minimal")
+                            Spacer()
+                            TextField("0", text: $minMBText)
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing)
+                                .font(.body.monospacedDigit())
+                            Text("MB")
+                                .foregroundStyle(.secondary)
+                        }
+
+                        HStack {
+                            Text("Maksimal")
+                            Spacer()
+                            TextField("Tanpa batas", text: $maxMBText)
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.trailing)
+                                .font(.body.monospacedDigit())
+                            Text("MB")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("Ukuran File")
+                }
+
+                Section {
+                    Toggle("Filter Rentang Tanggal", isOn: $useDateRange)
+
+                    if useDateRange {
+                        DatePicker(
+                            "Dari",
+                            selection: $startDate,
+                            in: ...endDate,
+                            displayedComponents: [.date]
+                        )
+                        .datePickerStyle(.compact)
+
+                        DatePicker(
+                            "Sampai",
+                            selection: $endDate,
+                            in: startDate...,
+                            displayedComponents: [.date]
+                        )
+                        .datePickerStyle(.compact)
+                    }
+                } header: {
+                    Text("Tanggal Dibuat")
+                }
+
+                Section {
+                    Button(role: .destructive) {
+                        var reset = baseCriteria
+                        reset.dateRange = nil
+                        reset.sizeFilter = .all
+                        reset.mediaType = .all
+                        reset.storageLocation = .includeICloud
+                        onApply(reset)
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text("Reset Semua Filter")
+                            Spacer()
                         }
                     }
                 }
             }
-            .navigationTitle("Pilih Tanggal")
+            .navigationTitle("Filter")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
@@ -72,123 +179,44 @@ struct DateRangeSheetView: View {
 
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Terapkan") {
-                        onApply(DateRangeFilter(startDate: startDate, endDate: endDate))
+                        applyFilters()
                         dismiss()
                     }
-                    .font(.system(size: 16, weight: .semibold))
-                }
-            }
-        }
-        .navigationViewStyle(.stack)
-    }
-}
-
-/// Compact custom megabyte min/max size filter sheet compatible with iOS 15.0+.
-struct CustomSizeRangeSheetView: View {
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var minText: String
-    @State private var maxText: String
-    private let hasExistingCustom: Bool
-    private let onApply: (SizeFilter) -> Void
-
-    init(
-        currentFilter: SizeFilter,
-        onApply: @escaping (SizeFilter) -> Void
-    ) {
-        if case .custom(let minMB, let maxMB) = currentFilter {
-            _minText = State(initialValue: minMB.map { Self.formatInput($0) } ?? "")
-            _maxText = State(initialValue: maxMB.map { Self.formatInput($0) } ?? "")
-            self.hasExistingCustom = true
-        } else {
-            _minText = State(initialValue: "")
-            _maxText = State(initialValue: "")
-            self.hasExistingCustom = false
-        }
-        self.onApply = onApply
-    }
-
-    var body: some View {
-        NavigationView {
-            Form {
-                Section {
-                    HStack {
-                        Text("Minimal")
-                            .foregroundColor(.primary)
-                        Spacer()
-                        TextField("0", text: $minText)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
-                            .font(.system(size: 16).monospacedDigit())
-                        Text("MB")
-                            .foregroundColor(.secondary)
-                    }
-
-                    HStack {
-                        Text("Maksimal")
-                            .foregroundColor(.primary)
-                        Spacer()
-                        TextField("Tanpa batas", text: $maxText)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
-                            .font(.system(size: 16).monospacedDigit())
-                        Text("MB")
-                            .foregroundColor(.secondary)
-                    }
-                } header: {
-                    Text("Rentang Ukuran File (MB)")
-                } footer: {
-                    Text("Kosongkan salah satu kolom jika tanpa batas (1 GB = 1000 MB).")
-                }
-
-                if hasExistingCustom {
-                    Section {
-                        Button(role: .destructive) {
-                            onApply(.all)
-                            dismiss()
-                        } label: {
-                            HStack {
-                                Spacer()
-                                Text("Reset Filter Ukuran")
-                                    .foregroundColor(Color(UIColor.systemRed))
-                                Spacer()
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Ukuran Khusus")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Batal") {
-                        dismiss()
-                    }
-                }
-
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Terapkan") {
-                        applyParsedRange()
-                        dismiss()
-                    }
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.body.bold())
                 }
             }
         }
         .navigationViewStyle(.stack)
     }
 
-    private func applyParsedRange() {
-        let parsedMin = parsePositiveDouble(minText)
-        let parsedMax = parsePositiveDouble(maxText)
+    private func applyFilters() {
+        var next = baseCriteria
+        next.mediaType = selectedMediaType
+        next.storageLocation = localOnly ? .localOnly : .includeICloud
+        next.dateRange = useDateRange ? DateRangeFilter(startDate: startDate, endDate: endDate) : nil
+        next.sizeFilter = resolvedSizeFilter()
+        onApply(next)
+    }
 
-        switch (parsedMin, parsedMax) {
-        case (nil, nil):
-            onApply(.all)
-        case let (minVal?, maxVal?) where minVal > maxVal:
-            onApply(.custom(minMB: maxVal, maxMB: minVal))
-        default:
-            onApply(.custom(minMB: parsedMin, maxMB: parsedMax))
+    private func resolvedSizeFilter() -> SizeFilter {
+        switch selectedSizePreset {
+        case .all: return .all
+        case .over10MB: return .over10MB
+        case .over50MB: return .over50MB
+        case .over100MB: return .over100MB
+        case .over500MB: return .over500MB
+        case .over1GB: return .over1GB
+        case .custom:
+            let minVal = parsePositiveDouble(minMBText)
+            let maxVal = parsePositiveDouble(maxMBText)
+            switch (minVal, maxVal) {
+            case (nil, nil):
+                return .all
+            case let (minV?, maxV?) where minV > maxV:
+                return .custom(minMB: maxV, maxMB: minV)
+            default:
+                return .custom(minMB: minVal, maxMB: maxVal)
+            }
         }
     }
 
@@ -201,7 +229,7 @@ struct CustomSizeRangeSheetView: View {
         return value
     }
 
-    private static func formatInput(_ value: Double) -> String {
+    private static func formatMB(_ value: Double) -> String {
         if value.truncatingRemainder(dividingBy: 1) == 0 {
             return String(Int(value))
         }

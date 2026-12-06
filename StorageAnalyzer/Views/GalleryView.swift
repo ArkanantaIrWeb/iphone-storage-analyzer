@@ -1,15 +1,14 @@
 import SwiftUI
 
-/// Main Apple Minimalist gallery view featuring instant cache-first startup, Apple Photos-grade
-/// drag-to-select, pinch-to-zoom grid density (3/4/5 columns), Smart Cleanup shortcuts, and quick preview.
+/// Tab 2 (Jelajah): Apple Photos-inspired full-bleed media explorer with a compact single-row filter bar,
+/// drag-to-select, pinch-to-zoom density (adaptive iPhone/iPad columns), and instant quick preview.
 struct GalleryView: View {
     @ObservedObject var viewModel: GalleryViewModel
 
-    @AppStorage("hasDismissedUsageTip") private var hasDismissedUsageTip = false
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var isShowingDateRangeSheet = false
-    @State private var isShowingCustomSizeSheet = false
-    @State private var isShowingReviewSheet = false
+    @State private var isShowingFilterSheet = false
     @State private var previewingItem: MediaItem?
 
     @State private var hitTestStore = GridHitTestStore()
@@ -20,9 +19,12 @@ struct GalleryView: View {
     private let listThumbnailSize = CGSize(width: 60, height: 60)
     private let preheatLookahead = 15
 
+    private var gridColumnCount: Int {
+        viewModel.gridDensity.columnCount(for: horizontalSizeClass)
+    }
+
     private var gridColumns: [GridItem] {
-        let spacing: CGFloat = (viewModel.gridDensity == .three) ? 3 : 2
-        return Array(repeating: GridItem(.flexible(), spacing: spacing), count: viewModel.gridDensity.rawValue)
+        Array(repeating: GridItem(.flexible(), spacing: 2), count: gridColumnCount)
     }
 
     private var isActiveSelectionInteraction: Bool {
@@ -30,88 +32,42 @@ struct GalleryView: View {
     }
 
     var body: some View {
-        ZStack {
-            VStack(spacing: 0) {
-                if viewModel.authorizationState == .limited {
-                    limitedAccessBanner
-                }
+        VStack(spacing: 0) {
+            StickyFilterBarView(
+                criteria: viewModel.criteria,
+                onSelectQuickPill: viewModel.applyExplorerQuickPill,
+                onSelectTimeGrouping: viewModel.setTimeGroupingMode,
+                onSelectSortOrder: viewModel.setSortOrder,
+                onOpenFilterSheet: { isShowingFilterSheet = true }
+            )
 
-                StorageHeaderView(
-                    scanProgress: viewModel.scanProgressState,
-                    filteredCount: viewModel.filteredItems.count,
-                    totalCount: viewModel.items.count,
-                    formattedFilteredSize: viewModel.formattedFilteredSize,
-                    formattedTotalSize: viewModel.formattedTotalSize,
-                    hasActiveFilters: viewModel.criteria.hasActiveFilters,
-                    segments: viewModel.storageSegments,
-                    onCancelScan: viewModel.cancelScan
-                )
+            ExplorerScanStatusStrip(
+                scanProgress: viewModel.scanProgressState,
+                onCancel: viewModel.cancelScan
+            )
 
-                StickyFilterBarView(
-                    criteria: viewModel.criteria,
-                    onSelectSmartShortcut: viewModel.applySmartShortcut,
-                    onSelectTimeGrouping: viewModel.setTimeGroupingMode,
-                    onTapDateRange: { isShowingDateRangeSheet = true },
-                    onSelectSortOrder: viewModel.setSortOrder,
-                    onSelectSizeFilter: viewModel.setSizeFilter,
-                    onTapCustomSizeRange: { isShowingCustomSizeSheet = true },
-                    onToggleStorageLocation: viewModel.toggleStorageLocation,
-                    onSelectMediaType: viewModel.setMediaTypeFilter,
-                    onResetFilters: viewModel.resetFilters
-                )
-
-                contentScrollView
-            }
-
-            if let toastMessage = viewModel.freedToastMessage {
-                VStack {
-                    DeletionToastView(message: toastMessage) {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            viewModel.dismissFreedToast()
-                        }
-                    }
-                    Spacer()
-                }
-                .transition(.move(edge: .top).combined(with: .opacity))
-                .zIndex(2)
-            }
-
-            if viewModel.selectedCount > 0 {
-                VStack {
-                    Spacer()
-                    FloatingSelectionBarView(
-                        selectedCount: viewModel.selectedCount,
-                        formattedTotalSize: viewModel.formattedSelectedSize,
-                        onReviewAndDelete: {
-                            isShowingReviewSheet = true
-                        }
-                    )
-                }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .zIndex(1)
-            }
+            contentScrollView
         }
-        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: viewModel.selectedCount > 0)
-        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: viewModel.freedToastMessage)
-        .background(Color(UIColor.systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle("Storage Analyzer")
+        .selectionFloatingChrome(viewModel: viewModel)
+        .background(Color(UIColor.systemBackground).ignoresSafeArea())
+        .navigationTitle("Jelajah")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
                 if viewModel.selectedCount > 0 {
                     Button("Batal Pilih") {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
                             viewModel.clearSelection()
                         }
                     }
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundColor(Color(UIColor.systemBlue))
+                    .font(.subheadline)
+                    .foregroundStyle(.blue)
                 } else {
                     Button(viewModel.isSelectionMode ? "Selesai" : "Pilih") {
                         viewModel.toggleSelectionMode()
                     }
-                    .font(.system(size: 16, weight: viewModel.isSelectionMode ? .semibold : .regular))
-                    .foregroundColor(Color(UIColor.systemBlue))
+                    .font(.body)
+                    .foregroundStyle(.blue)
                     .disabled(viewModel.filteredItems.isEmpty)
                 }
             }
@@ -132,111 +88,28 @@ struct GalleryView: View {
                 }
             }
         }
-        .sheet(isPresented: $isShowingDateRangeSheet) {
-            DateRangeSheetView(
-                initialRange: viewModel.criteria.dateRange ?? viewModel.defaultDateRangeBounds,
-                hasExistingRange: viewModel.criteria.dateRange != nil,
-                onApply: viewModel.applyDateRange
+        .sheet(isPresented: $isShowingFilterSheet) {
+            ExplorerFilterSheetView(
+                criteria: viewModel.criteria,
+                defaultDateBounds: viewModel.defaultDateRangeBounds,
+                onApply: { updated in
+                    Haptics.selectionChanged()
+                    viewModel.criteria = updated
+                }
             )
-        }
-        .sheet(isPresented: $isShowingCustomSizeSheet) {
-            CustomSizeRangeSheetView(
-                currentFilter: viewModel.criteria.sizeFilter,
-                onApply: viewModel.setSizeFilter
-            )
-        }
-        .sheet(isPresented: $isShowingReviewSheet) {
-            ReviewBasketSheetView(viewModel: viewModel)
         }
         .fullScreenCover(item: $previewingItem) { item in
             MediaPreviewSheetView(viewModel: viewModel, item: item)
         }
-        .alert(
-            "Gagal Menghapus",
-            isPresented: Binding(
-                get: { viewModel.deletionErrorMessage != nil },
-                set: { if !$0 { viewModel.deletionErrorMessage = nil } }
-            )
-        ) {
-            Button("OK", role: .cancel) {
-                viewModel.deletionErrorMessage = nil
-            }
-        } message: {
-            Text(viewModel.deletionErrorMessage ?? "")
-        }
     }
 
     // MARK: - Subviews
-
-    private var limitedAccessBanner: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "photo.on.rectangle.angled")
-                .foregroundColor(Color(UIColor.systemBlue))
-
-            Text("Akses Terbatas · Hanya foto terpilih yang terlihat")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(.secondary)
-                .lineLimit(1)
-
-            Spacer()
-
-            Button("Atur") {
-                viewModel.presentLimitedLibraryPicker()
-            }
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundColor(Color(UIColor.systemBlue))
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Color(UIColor.secondarySystemGroupedBackground))
-    }
-
-    private var beginnerTipBanner: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "lightbulb.fill")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(Color(UIColor.systemYellow))
-
-            Text("Ketuk item untuk melihat · Tahan atau tekan Pilih lalu geser untuk memilih banyak")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Spacer(minLength: 4)
-
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    hasDismissedUsageTip = true
-                }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Color(UIColor.tertiaryLabel))
-                    .padding(4)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Tutup Tips")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(UIColor.secondarySystemGroupedBackground))
-        )
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
-    }
 
     private var contentScrollView: some View {
         GeometryReader { scrollGeo in
             ScrollViewReader { scrollProxy in
                 ScrollView {
                     ScanErrorBannerView(scanProgress: viewModel.scanProgressState)
-
-                    if !hasDismissedUsageTip && !viewModel.filteredItems.isEmpty {
-                        beginnerTipBanner
-                    }
 
                     if viewModel.filteredItems.isEmpty {
                         GalleryEmptyStateView(
@@ -297,9 +170,8 @@ struct GalleryView: View {
     private func sectionContent(for section: MediaSection) -> some View {
         switch viewModel.displayMode {
         case .grid:
-            let spacing: CGFloat = (viewModel.gridDensity == .three) ? 3 : 2
             let targetSize = viewModel.gridDensity.thumbnailSize
-            LazyVGrid(columns: gridColumns, spacing: spacing) {
+            LazyVGrid(columns: gridColumns, spacing: 2) {
                 ForEach(section.items) { item in
                     MediaGridCellView(
                         item: item,
@@ -314,9 +186,6 @@ struct GalleryView: View {
                         },
                         onLongPress: {
                             handleItemLongPress(item)
-                        },
-                        onPreview: {
-                            previewingItem = item
                         }
                     )
                     .id(item.id)
@@ -325,13 +194,10 @@ struct GalleryView: View {
                     }
                 }
             }
-            .animation(.spring(response: 0.28, dampingFraction: 0.84), value: viewModel.gridDensity)
-            .padding(.horizontal, spacing)
-            .padding(.top, 4)
-            .padding(.bottom, 10)
+            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84), value: viewModel.gridDensity)
 
         case .list:
-            LazyVStack(spacing: 8) {
+            LazyVStack(spacing: 1) {
                 ForEach(section.items) { item in
                     MediaDetailedRowView(
                         item: item,
@@ -345,9 +211,6 @@ struct GalleryView: View {
                         },
                         onLongPress: {
                             handleItemLongPress(item)
-                        },
-                        onPreview: {
-                            previewingItem = item
                         }
                     )
                     .id(item.id)
@@ -356,8 +219,7 @@ struct GalleryView: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .background(Color(UIColor.secondarySystemGroupedBackground))
         }
     }
 
@@ -507,7 +369,7 @@ struct GalleryView: View {
             return
         }
 
-        let step = viewModel.gridDensity.rawValue
+        let step = gridColumnCount
         let targetIndex: Int
         if edgeScrollDirection < 0 {
             targetIndex = max(0, lastIdx - step)
@@ -570,6 +432,48 @@ struct GalleryView: View {
 }
 
 // MARK: - Isolated Scan-Progress Subviews
+
+private struct ExplorerScanStatusStrip: View {
+    @ObservedObject var scanProgress: ScanProgressState
+    let onCancel: () -> Void
+
+    var body: some View {
+        if scanProgress.phase.isScanning {
+            if scanProgress.isBackgroundDeltaSync {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .scaleEffect(0.75)
+                    Text("Menyinkronkan...")
+                        .font(.caption.bold())
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .background(Color(UIColor.secondarySystemGroupedBackground))
+            } else {
+                HStack(spacing: 10) {
+                    ProgressView(
+                        value: Double(scanProgress.scannedCount),
+                        total: Double(max(scanProgress.totalAssetCount, 1))
+                    )
+                    .tint(.blue)
+
+                    Text("\(scanProgress.scannedCount)/\(scanProgress.totalAssetCount)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+
+                    Button("Stop", action: onCancel)
+                        .font(.caption.bold())
+                        .foregroundStyle(.red)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 7)
+                .background(Color(UIColor.secondarySystemGroupedBackground))
+            }
+        }
+    }
+}
 
 private struct ScanControlToolbarButton: View {
     @ObservedObject var scanProgress: ScanProgressState

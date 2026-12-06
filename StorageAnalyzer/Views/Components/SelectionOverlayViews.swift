@@ -1,45 +1,41 @@
 import SwiftUI
 
-/// Floating iOS 15 frosted-glass capsule bar displayed at the bottom when 1 or more items are selected.
+/// Floating iOS 15 frosted-glass capsule bar displayed above the tab bar when 1 or more items are selected.
 struct FloatingSelectionBarView: View {
     let selectedCount: Int
     let formattedTotalSize: String
-    let onReviewAndDelete: () -> Void
+    let onReview: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
             HStack(spacing: 5) {
                 Text("\(selectedCount) Dipilih")
-                    .font(.system(size: 14, weight: .semibold).monospacedDigit())
-                    .foregroundColor(.primary)
+                    .font(.subheadline.bold().monospacedDigit())
+                    .foregroundStyle(.primary)
 
                 Text("•")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(.secondary)
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.secondary)
 
                 Text(formattedTotalSize)
-                    .font(.system(size: 14, weight: .bold).monospacedDigit())
-                    .foregroundColor(.primary)
+                    .font(.subheadline.bold().monospacedDigit())
+                    .foregroundStyle(.primary)
             }
             .lineLimit(1)
             .minimumScaleFactor(0.85)
 
             Spacer(minLength: 8)
 
-            Button(action: onReviewAndDelete) {
-                HStack(spacing: 5) {
-                    Image(systemName: "trash.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                    Text("Cek & Hapus")
-                        .font(.system(size: 14, weight: .semibold))
-                }
-                .foregroundColor(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(
-                    Capsule()
-                        .fill(Color(UIColor.systemRed))
-                )
+            Button(action: onReview) {
+                Text("Tinjau")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 8)
+                    .background(
+                        Capsule()
+                            .fill(Color.red)
+                    )
             }
             .buttonStyle(.plain)
         }
@@ -50,9 +46,9 @@ struct FloatingSelectionBarView: View {
         .clipShape(Capsule())
         .overlay(
             Capsule()
-                .stroke(Color(UIColor.separator).opacity(0.45), lineWidth: 0.5)
+                .stroke(Color(UIColor.separator).opacity(0.35), lineWidth: 0.5)
         )
-        .shadow(color: Color.black.opacity(0.14), radius: 14, x: 0, y: 6)
+        .shadow(color: Color.black.opacity(0.10), radius: 10, x: 0, y: 4)
         .padding(.horizontal, 16)
         .padding(.bottom, 10)
     }
@@ -67,12 +63,12 @@ struct DeletionToastView: View {
         Button(action: onDismiss) {
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(Color(UIColor.systemGreen))
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.green)
 
                 Text(message)
-                    .font(.system(size: 14, weight: .semibold).monospacedDigit())
-                    .foregroundColor(.primary)
+                    .font(.subheadline.bold().monospacedDigit())
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
             }
             .padding(.horizontal, 16)
@@ -81,11 +77,76 @@ struct DeletionToastView: View {
             .clipShape(Capsule())
             .overlay(
                 Capsule()
-                    .stroke(Color(UIColor.separator).opacity(0.4), lineWidth: 0.5)
+                    .stroke(Color(UIColor.separator).opacity(0.35), lineWidth: 0.5)
             )
-            .shadow(color: Color.black.opacity(0.12), radius: 10, x: 0, y: 4)
+            .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 3)
         }
         .buttonStyle(.plain)
         .padding(.top, 8)
+    }
+}
+
+/// Shared floating selection bar, deletion toast, review sheet, and deletion error alert
+/// so persistent multi-selection works seamlessly inside every tab.
+struct SelectionChromeModifier: ViewModifier {
+    @ObservedObject var viewModel: GalleryViewModel
+    @State private var isShowingReviewSheet = false
+
+    func body(content: Content) -> some View {
+        ZStack {
+            content
+
+            if let toastMessage = viewModel.freedToastMessage {
+                VStack {
+                    DeletionToastView(message: toastMessage) {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            viewModel.dismissFreedToast()
+                        }
+                    }
+                    Spacer()
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .zIndex(2)
+            }
+
+            if viewModel.selectedCount > 0 {
+                VStack {
+                    Spacer()
+                    FloatingSelectionBarView(
+                        selectedCount: viewModel.selectedCount,
+                        formattedTotalSize: viewModel.formattedSelectedSize,
+                        onReview: {
+                            isShowingReviewSheet = true
+                        }
+                    )
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(1)
+            }
+        }
+        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: viewModel.selectedCount > 0)
+        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: viewModel.freedToastMessage)
+        .sheet(isPresented: $isShowingReviewSheet) {
+            ReviewBasketSheetView(viewModel: viewModel)
+        }
+        .alert(
+            "Gagal Menghapus",
+            isPresented: Binding(
+                get: { viewModel.deletionErrorMessage != nil },
+                set: { if !$0 { viewModel.deletionErrorMessage = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {
+                viewModel.deletionErrorMessage = nil
+            }
+        } message: {
+            Text(viewModel.deletionErrorMessage ?? "")
+        }
+    }
+}
+
+extension View {
+    func selectionFloatingChrome(viewModel: GalleryViewModel) -> some View {
+        modifier(SelectionChromeModifier(viewModel: viewModel))
     }
 }

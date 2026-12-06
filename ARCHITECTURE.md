@@ -37,11 +37,13 @@ Dokumentasi teknis lengkap aplikasi iOS **Storage Analyzer** (`com.storageanalyz
 - **ViewModel**
   - [`StorageAnalyzer/ViewModels/GalleryViewModel.swift`](StorageAnalyzer/ViewModels/GalleryViewModel.swift)
 - **Views & Components**
-  - [`StorageAnalyzer/Views/ContentView.swift`](StorageAnalyzer/Views/ContentView.swift)
+  - [`StorageAnalyzer/Views/ContentView.swift`](StorageAnalyzer/Views/ContentView.swift) — 3-tab `TabView` root container (`Ringkasan`, `Jelajah`, `Swipe`) + permission gate.
   - [`StorageAnalyzer/Views/PermissionView.swift`](StorageAnalyzer/Views/PermissionView.swift)
-  - [`StorageAnalyzer/Views/GalleryView.swift`](StorageAnalyzer/Views/GalleryView.swift)
+  - [`StorageAnalyzer/Views/SummaryCockpitView.swift`](StorageAnalyzer/Views/SummaryCockpitView.swift) — Tab 1 (`Ringkasan`): `.insetGrouped` Apple iPhone Storage Dashboard Cockpit.
+  - [`StorageAnalyzer/Views/GalleryView.swift`](StorageAnalyzer/Views/GalleryView.swift) — Tab 2 (`Jelajah`): full-bleed Explorer grid & detail list.
+  - [`StorageAnalyzer/Views/SwipeTriageView.swift`](StorageAnalyzer/Views/SwipeTriageView.swift) — Tab 3 (`Swipe`): interactive swipe-to-triage deck scaffold.
   - [`StorageAnalyzer/Views/MediaThumbnailView.swift`](StorageAnalyzer/Views/MediaThumbnailView.swift)
-  - [`StorageAnalyzer/Views/Components/StorageHeaderView.swift`](StorageAnalyzer/Views/Components/StorageHeaderView.swift)
+  - [`StorageAnalyzer/Views/Components/StorageSegmentedBarView.swift`](StorageAnalyzer/Views/Components/StorageSegmentedBarView.swift)
   - [`StorageAnalyzer/Views/Components/StickyFilterBarView.swift`](StorageAnalyzer/Views/Components/StickyFilterBarView.swift)
   - [`StorageAnalyzer/Views/Components/MediaCollectionViews.swift`](StorageAnalyzer/Views/Components/MediaCollectionViews.swift)
   - [`StorageAnalyzer/Views/Components/GridDragSelectionSupport.swift`](StorageAnalyzer/Views/Components/GridDragSelectionSupport.swift)
@@ -64,8 +66,8 @@ Aplikasi menggunakan pola **Clean MVVM berbasis protocol injection**:
 - **Root Ownership:**
   - `StorageAnalyzerApp` menginstansiasi `@StateObject private var galleryViewModel = GalleryViewModel()`, meneruskannya ke `ContentView`, dan memanggil `refreshAuthorization(autoScanIfAuthorized: true)` saat `UIApplication.willEnterForegroundNotification`.
 - **Pemisahan Observable untuk Performa:**
-  - `GalleryViewModel` memegang state koleksi (`items`, `filteredItems`, `sections`, `storageSegments`, `selectedItemIDs`, `criteria`, `displayMode`).
-  - `ScanProgressState` (`ObservableObject` terpisah di dalam `GalleryViewModel`) memegang state yang berubah tiap `0.2s` saat scan (`phase`, `progress`, `scannedCount`, `totalCount`, `scannedBytes`, `localBytes`, `statusMessage`). Hanya subview ringan (`StorageHeaderView`, `ScanControlToolbarButton`, `ScanErrorBannerView`, `GalleryEmptyStateView`) yang mengobservasi `ScanProgressState`, sehingga `LazyVGrid` belasan ribu item **tidak** re-render setiap tick progress.
+  - `GalleryViewModel` memegang state koleksi (`items`, `filteredItems`, `sections`, `librarySegments`, `topHeaviestMonths`, `quickCleanupStats`, `selectedItemIDs`, `criteria`, `displayMode`, `selectedTab`, dan `lifetimeFreedBytes`).
+  - `ScanProgressState` (`ObservableObject` terpisah di dalam `GalleryViewModel`) memegang state yang berubah tiap `0.2s` saat scan (`phase`, `progress`, `scannedCount`, `totalCount`, `scannedBytes`, `localBytes`, `isBackgroundDeltaSync`, `statusMessage`). Hanya subview ringan (`ExplorerScanStatusStrip`, `SummaryScanControlButton`, `ScanControlToolbarButton`, `ScanErrorBannerView`, `GalleryEmptyStateView`) yang mengobservasi `ScanProgressState`, sehingga `LazyVGrid` belasan ribu item **tidak** re-render setiap tick progress.
 
 ---
 
@@ -135,38 +137,29 @@ Aplikasi menggunakan pola **Clean MVVM berbasis protocol injection**:
 
 ---
 
-## 6. Sistem Desain & Seluruh Fitur UI/UX
+## 6. Sistem Desain Apple HIG & Arsitektur 3-Tab
 
-- **Estetika & Warna (Light & Dark Mode Native):**
-  - Latar utama: `Color(UIColor.systemGroupedBackground)`, kartu: `Color(UIColor.secondarySystemGroupedBackground)`.
-  - Aksen aktif & seleksi: System Blue (`Color(UIColor.systemBlue)`).
-  - Aksi hapus: System Red (`Color(UIColor.systemRed)`).
-  - Segmen Storage Bar: Video (`systemBlue`), Foto (`systemTeal`), Live Photo (`systemIndigo`), Screenshot (`systemOrange`), Rekam Layar (`systemPink`).
-  - Tipografi: SF Pro dengan `.monospacedDigit()` pada semua ukuran file, durasi, tanggal pendek, dan penghitung item.
-  - Haptic Feedback: `UISelectionFeedbackGenerator` pada seleksi/filter/toggle, `UIImpactFeedbackGenerator(.medium)` pada long-press preview, `UINotificationFeedbackGenerator(.success)` saat scan selesai & hapus berhasil.
-- **Alur Layar:**
-  1. **`PermissionView`:** Layar onboarding/izin berbahasa Indonesia ramah awam untuk state `.notDetermined`, `.denied` (deep link ke iOS Settings), dan `.restricted`.
-  2. **`GalleryView` + `StorageHeaderView`:**
-     - Banner akses terbatas (`.limited`) dengan tombol `"Atur"` (`presentLimitedLibraryPicker`).
-     - Kartu ringkasan yang dapat dilipat (`chevron.up`/`chevron.down`) menampilkan ukuran terfilter, bar segmen warna-warni, legend kategori, dan progress scan.
-     - Banner tips 1-baris yang dapat ditutup permanen (`@AppStorage("hasDismissedUsageTip")`).
-     - Toolbar atas: `"Pilih"` / `"Batal Pilih"` (atau `"Selesai"`), toggle Grid 3-Kolom (`square.grid.3x3`) ↔ Daftar Detail (`list.bullet`), dan menu Rescan (`Segarkan Cepat` / `Scan Ulang Total`).
-  3. **`StickyFilterBarView` (Ramah Awam + Power User):**
-     - **Baris 1 (Pintasan Cepat 1-Tap):** `Semua`, `Video Besar` (`videos` + `> 50 MB` + `Terbesar`), `> 100 MB`, `Screenshot`, `Rekam Layar`, `Live Photo`, `Foto`.
-     - **Baris 2 (Kontrol Ringkas):** Mode waktu (`Semua`, `Per Bulan`, `Per Hari`), menu `Urutkan` (`Terbesar`, `Terkecil`, `Terbaru`, `Terlama`), tombol `Filter` (membuka baris ke-3 lanjutan: `Ukuran` preset & custom MB, `Pilih Tanggal` via `DateRangeSheetView`, toggle `Semua + iCloud` vs `Di iPhone Saja`, dan dropdown tipe media lengkap), serta tombol `Reset`.
-  4. **Grid Adaptif (3/4/5 Kolom) & Daftar Detail (`MediaCollectionViews`, `GridDragSelectionSupport`):**
-     - **Interaksi Alami ala Apple Photos:** Pada mode normal, ketuk langsung membuka Full-Screen Quick Preview; tahan (long-press `0.32s`) atau ketuk `"Pilih"` masuk ke mode multi-seleksi.
-     - **Drag-to-Select & Pinch-to-Zoom:** Di mode seleksi, geser horizontal/diagonal melintasi thumbnail memilih/membatalkan banyak item sekaligus dengan auto-scroll tepi atas/bawah dan haptic ringan. Cubit (pinch) atau gunakan menu toolbar untuk berpindah kepadatan grid **3, 4, atau 5 kolom** (`GridDensity`).
-     - **List:** Kartu detail menampilkan resolusi (`px`), durasi, tanggal+jam, status `Di iPhone` vs `iCloud`, dan ukuran tebal.
-     - **Header Seksi (`Per Bulan` / `Per Hari`):** Sticky header (`pinnedViews: [.sectionHeaders]`) berisi judul tanggal, jumlah item, total ukuran, dan tombol `Pilih Semua` / `Batal Semua` per seksi.
-  5. **Seleksi Persisten & Floating Bar (`SelectionOverlayViews`):**
-     - Seleksi tersimpan di `selectedItemIDs` dan **tetap bertahan saat berpindah antar-filter**.
-     - Floating capsule `.ultraThinMaterial` di bawah layar menampilkan `"[X] Dipilih • [Total]"` dan tombol merah `"Cek & Hapus"`.
-  6. **Review Basket (`ReviewBasketSheetView`):**
-     - Modal `.sheet` menampilkan seluruh item terpilih (di semua filter) terurut terbesar. Uncheck hanya menandai non-aktif tanpa menghilangkan baris agar mudah dicentang kembali jika salah tap. Menampilkan catatan keamanan 30 hari *Recently Deleted* dan tombol merah `"Hapus [X] Item (Kosongkan [Y])"`.
-     - Eksekusi via `PHPhotoLibrary.performChanges { PHAssetChangeRequest.deleteAssets(...) }`, langsung memperbarui state lokal & menghapus entri cache tanpa rescan ulang, serta memunculkan toast atas `.ultraThinMaterial` `"Berhasil mengosongkan [Y]!"`.
-  7. **Full-Screen Quick Preview (`MediaPreviewSheetView`):**
-     - `.fullScreenCover` berlatar hitam dengan `ZoomableImageView` (`UIScrollView` pinch 1×–5× + double-tap 2.5×), native `AVKit.VideoPlayer` untuk video/screen recording (beserta progress unduhan iCloud), tombol navigasi Previous/Next (`<` / `>`) + indikator `index/total`, toggle `"Pilih untuk Dihapus"` / `"Dipilih untuk Dihapus"`, serta panel metadata (`originalFilename`, ukuran + exact bytes, resolusi, `fps`, tanggal, status lokal/iCloud).
+- **Estetika Native & Anti-Clutter (Light & Dark Mode Native):**
+  - Latar dashboard/settings: `.insetGrouped` `List` dengan `Color(UIColor.systemGroupedBackground)` & `Color(UIColor.secondarySystemGroupedBackground)`; latar Explorer: `Color(UIColor.systemBackground)` full-bleed.
+  - Tidak ada kartu bersarang (*cards-inside-cards*), bayangan tebal, atau gradien pelangi.
+  - Aksen aktif & seleksi: System Blue; aksi hapus: System Red; segmen bar penyimpanan: Video (`systemBlue`), Foto (`systemTeal`), Live Photo (`systemIndigo`), Screenshot (`systemOrange`), Rekam Layar (`systemPink`).
+  - Tipografi & Aksesibilitas: SF Pro Dynamic Type dengan `.monospacedDigit()`, `@Environment(\.accessibilityReduceMotion)`, dan kolom adaptif `@Environment(\.horizontalSizeClass)` (iPhone 3/4/5 kolom vs iPad 5/6/8 kolom).
+- **Arsitektur 3-Tab (`ContentView` + `TabView`):**
+  1. **`PermissionView`:** Layar onboarding/izin berbahasa Indonesia ramah awam untuk `.notDetermined`, `.denied`, dan `.restricted`.
+  2. **Tab 1 — `Ringkasan` (`SummaryCockpitView`):**
+     - Dashboard `.insetGrouped` `List` ala **Settings > iPhone Storage**.
+     - Hero section: `StorageSegmentedBarView`, total estimasi ruang media yang dapat dikosongkan, dan metrik persisten **Lifetime Space Freed** (`lifetimeSpaceFreedBytes` di `UserDefaults`).
+     - Seksi **Pembersihan Cepat**: baris bergaya iOS Settings untuk *Video Terbesar (> 50 MB)*, *Foto Mirip & Buram* (hook siap Prompt 4), *Screenshot & Rekam Layar*, dan *Kompres Video Hemat Ruang* (hook siap Prompt 5).
+     - Seksi **Berdasarkan Bulan**: 3 bulan terberat berdasarkan GB (ketuk langsung melompat ke Tab `Jelajah` terfilter ke bulan tersebut).
+     - Baris inset akses terbatas (`.limited`) tampil hanya ketika `authorizationState == .limited`.
+  3. **Tab 2 — `Jelajah` (`GalleryView` + `StickyFilterBarView` + `ExplorerFilterSheetView`):**
+     - Bar filter tunggal ringkas (`Semua`, `Video`, `Foto`, `Screenshot`, `> 100 MB` + `Menu` Urutan/Grup Waktu + tombol `Filter` dengan titik indikator biru membuka `ExplorerFilterSheetView`).
+     - Grid edge-to-edge (`2pt` spacing, `0pt` corner radius) dengan maks. 2 mikro-indikator per thumbnail (pil ukuran/durasi kanan-bawah + tanda centang kanan-atas hanya saat terpilih; tanpa ikon expand permanen).
+     - Mendukung ketuk langsung ke Quick Preview, tahan/`Pilih` untuk masuk mode multi-seleksi, drag-to-select horizontal/diagonal dengan auto-scroll tepi, dan pinch-to-zoom kepadatan kolom.
+  4. **Tab 3 — `Swipe` (`SwipeTriageView`):**
+     - Antarmuka geser cepat (*triage deck*) untuk meninjau file satu per satu (geser kiri tandai hapus, geser kanan simpan, tombol undo & pratinjau penuh), tersinkronisasi penuh dengan `selectedItemIDs`.
+  5. **Seleksi Persisten Lintas Tab (`SelectionChromeModifier`, `ReviewBasketSheetView`, `MediaPreviewSheetView`):**
+     - Seleksi tetap bertahan di semua tab & filter; pil `.ultraThinMaterial` `"[X] Dipilih • [Total]"` + `"Tinjau"` tampil di atas tab bar dan membuka `ReviewBasketSheetView` serta mencatat penghematan kumulatif setelah penghapusan berhasil.
 
 ---
 
@@ -179,7 +172,7 @@ Aplikasi menggunakan pola **Clean MVVM berbasis protocol injection**:
 4. `testPersistentSelectionAcrossFiltersAndDeletionFeedback`
 5. `testMetadataFormattingAndDisplayModeCacheEviction`
 6. `testScanDoesNotRestartMidScanWhenNotForced`
-7. `testSmartCleanupShortcuts`
+7. `testExplorerQuickPillsAndDashboardNavigation`
 8. `testInstantCacheHydrationAndDeltaSync`
 9. `testScanMetadataCacheRoundTrip`
 10. `testGridDensityAndDragSelectionHelpers`
