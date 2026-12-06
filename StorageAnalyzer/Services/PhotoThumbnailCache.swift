@@ -31,6 +31,14 @@ protocol ThumbnailLoading: AnyObject {
         completion: @escaping (_ playerItem: AVPlayerItem?) -> Void
     ) -> PHImageRequestID
 
+    @discardableResult
+    func requestLivePhoto(
+        for asset: PHAsset,
+        targetSize: CGSize,
+        progressHandler: ((Double) -> Void)?,
+        completion: @escaping (_ livePhoto: PHLivePhoto?, _ isDegraded: Bool) -> Void
+    ) -> PHImageRequestID
+
     func inspectMetadata(for asset: PHAsset) async -> MediaInspectionMetadata
 }
 
@@ -243,6 +251,39 @@ final class PhotoThumbnailCache: ThumbnailLoading {
 
             DispatchQueue.main.async {
                 completion(playerItem)
+            }
+        }
+    }
+
+    @discardableResult
+    func requestLivePhoto(
+        for asset: PHAsset,
+        targetSize: CGSize,
+        progressHandler: ((Double) -> Void)?,
+        completion: @escaping (_ livePhoto: PHLivePhoto?, _ isDegraded: Bool) -> Void
+    ) -> PHImageRequestID {
+        let options = PHLivePhotoRequestOptions()
+        options.deliveryMode = .opportunistic
+        options.isNetworkAccessAllowed = true
+        options.progressHandler = { progress, _, _, _ in
+            DispatchQueue.main.async {
+                progressHandler?(progress)
+            }
+        }
+
+        let pixelSize = scaledPixelSize(for: targetSize)
+        return cachingManager.requestLivePhoto(
+            for: asset,
+            targetSize: pixelSize,
+            contentMode: .aspectFit,
+            options: options
+        ) { livePhoto, info in
+            let isCancelled = (info?[PHImageCancelledKey] as? Bool) ?? false
+            guard !isCancelled else { return }
+
+            let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+            DispatchQueue.main.async {
+                completion(livePhoto, isDegraded)
             }
         }
     }

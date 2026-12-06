@@ -4,9 +4,6 @@ import SwiftUI
 struct SummaryCockpitView: View {
     @ObservedObject var viewModel: GalleryViewModel
 
-    @State private var comingSoonTitle: String?
-    @State private var comingSoonMessage: String?
-
     var body: some View {
         List {
             if viewModel.authorizationState == .limited {
@@ -38,20 +35,6 @@ struct SummaryCockpitView: View {
                     }
                 )
             }
-        }
-        .alert(
-            comingSoonTitle ?? "Segera Hadir",
-            isPresented: Binding(
-                get: { comingSoonTitle != nil },
-                set: { if !$0 { comingSoonTitle = nil; comingSoonMessage = nil } }
-            )
-        ) {
-            Button("OK", role: .cancel) {
-                comingSoonTitle = nil
-                comingSoonMessage = nil
-            }
-        } message: {
-            Text(comingSoonMessage ?? "")
         }
     }
 
@@ -170,21 +153,20 @@ struct SummaryCockpitView: View {
                 }
             }
 
-            Button {
-                comingSoonTitle = "Kompres Video Hemat Ruang"
-                comingSoonMessage = "Fitur kompresi video ukuran besar ke format HEVC hemat memori akan hadir pada pembaruan berikutnya."
+            NavigationLink {
+                VideoCompressorView(viewModel: viewModel)
             } label: {
                 QuickCleanupRowView(
                     iconName: "arrow.down.right.and.arrow.up.left",
                     iconColor: .teal,
                     title: "Kompres Video Hemat Ruang",
-                    subtitle: "Perkecil ukuran tanpa hapus",
-                    trailingPrimary: "Segera Hadir",
-                    trailingSecondary: nil,
-                    isPlaceholder: true
+                    subtitle: "Perkecil ke HEVC tanpa kehilangan metadata",
+                    trailingPrimary: viewModel.quickCleanupStats.formattedCompressibleVideoSize,
+                    trailingSecondary: "\(viewModel.quickCleanupStats.compressibleVideoCount) video",
+                    isPlaceholder: false,
+                    showsChevron: false
                 )
             }
-            .buttonStyle(.plain)
         } header: {
             Text("Pembersihan Cepat")
         }

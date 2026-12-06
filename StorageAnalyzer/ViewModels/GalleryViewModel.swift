@@ -128,6 +128,26 @@ final class SimilarScanProgressState: ObservableObject {
     }
 }
 
+/// Isolated observable progress state for background `AVAssetExportSession` HEVC video compression.
+@MainActor
+final class VideoCompressionState: ObservableObject {
+    @Published var isCompressing = false
+    @Published var progress: Double = 0
+    @Published var statusMessage = "Siap dikompres"
+    @Published var result: VideoCompressionResult?
+    @Published var errorMessage: String?
+    @Published var isDeletingOriginal = false
+
+    func reset() {
+        isCompressing = false
+        progress = 0
+        statusMessage = "Siap dikompres"
+        result = nil
+        errorMessage = nil
+        isDeletingOriginal = false
+    }
+}
+
 /// Main MVVM view model coordinating PhotoKit authorization, background scanning,
 /// multi-dimensional filtering, grouping, selection, and thumbnail caching.
 @MainActor
@@ -136,6 +156,7 @@ final class GalleryViewModel: ObservableObject {
 
     let scanProgressState = ScanProgressState()
     let similarProgressState = SimilarScanProgressState()
+    let compressionState = VideoCompressionState()
 
     var scanPhase: ScanPhase { scanProgressState.phase }
     var scanProgress: Double { scanProgressState.progress }
@@ -304,6 +325,19 @@ final class GalleryViewModel: ObservableObject {
         return (count, bytes)
     }
 
+    /// Oversized videos (> 30 MB) eligible for space-saving HEVC compression, sorted largest first.
+    var compressibleVideos: [MediaItem] {
+        let threshold = QuickCleanupStats.compressibleVideoThresholdBytes
+        return items
+            .filter { ($0.kind == .video || $0.kind == .screenRecording) && $0.fileSize > threshold }
+            .sorted { lhs, rhs in
+                if lhs.fileSize != rhs.fileSize {
+                    return lhs.fileSize > rhs.fileSize
+                }
+                return (lhs.creationDate ?? .distantPast) > (rhs.creationDate ?? .distantPast)
+            }
+    }
+
     /// Returns the heaviest month different from the active session that still has unreviewed media.
     var nextHeaviestUnfinishedMonth: MonthStorageSummary? {
         let activeKey = activeSwipeSession.sessionStorageKey
@@ -345,6 +379,7 @@ final class GalleryViewModel: ObservableObject {
     private let photoService: PhotoLibraryServicing
     private let thumbnailLoader: ThumbnailLoading
     private let similarAnalyzer: SimilarMediaAnalyzing
+    private let videoCompressor: VideoCompressionServicing
     private let userDefaults: UserDefaults
     private let swipeProgressStore: SwipeProgressStore
     private let taskStore = TaskStore()
@@ -360,11 +395,13 @@ final class GalleryViewModel: ObservableObject {
         photoService: PhotoLibraryServicing,
         thumbnailLoader: ThumbnailLoading,
         similarAnalyzer: SimilarMediaAnalyzing = SimilarMediaService(),
+        videoCompressor: VideoCompressionServicing = VideoCompressionService(),
         userDefaults: UserDefaults = .standard
     ) {
         self.photoService = photoService
         self.thumbnailLoader = thumbnailLoader
         self.similarAnalyzer = similarAnalyzer
+        self.videoCompressor = videoCompressor
         self.userDefaults = userDefaults
         self.swipeProgressStore = SwipeProgressStore(userDefaults: userDefaults)
         self.authorizationState = photoService.currentAuthorizationState()
@@ -376,7 +413,8 @@ final class GalleryViewModel: ObservableObject {
         self.init(
             photoService: PhotoLibraryService(),
             thumbnailLoader: PhotoThumbnailCache(),
-            similarAnalyzer: SimilarMediaService()
+            similarAnalyzer: SimilarMediaService(),
+            videoCompressor: VideoCompressionService()
         )
     }
 
@@ -853,6 +891,113 @@ final class GalleryViewModel: ObservableObject {
         selectedItemIDs = nextSelection
     }
 
+    // MARK: - Smart HEVC Video Compression Actions
+
+    func startVideoCompression(for item: MediaItem, preset: VideoCompressionPreset) {
+        guard authorizationState.canAccessLibrary else { return }
+
+        taskStore.cancelCompressionTask()
+        compressionState.reset()
+        compressionState.isCompressing = true
+        compressionState.progress = 0.01
+        compressionState.statusMessage = "Menyiapkan video…"
+
+        let asset = resolveAsset(for: item)
+        let task = Task { [weak self] in
+            guard let self = self else { return }
+            do {
+                self.suppressNextObserverRescan = true
+                for try await update in self.videoCompressor.compressVideo(
+                    item: item,
+                    asset: asset,
+                    preset: preset
+                ) {
+                    if Task.isCancelled { return }
+                    self.compressionState.progress = update.progress
+                    self.compressionState.statusMessage = update.statusMessage
+
+                    if let finalResult = update.result {
+                        self.compressionState.result = finalResult
+                        if !self.items.contains(where: { $0.id == finalResult.compressedItem.id }) {
+                            self.items.insert(finalResult.compressedItem, at: 0)
+                            self.recomputeLibraryTotals()
+                            self.recomputeSummaryAnalytics()
+                            self.recomputeFilteredState()
+                            self.recomputeSwipeDeck()
+                        }
+                    }
+
+                    if update.isCompleted {
+                        self.compressionState.isCompressing = false
+                        Haptics.notifySuccess()
+                    }
+                }
+                self.compressionState.isCompressing = false
+            } catch is CancellationError {
+                self.suppressNextObserverRescan = false
+                self.compressionState.isCompressing = false
+            } catch {
+                self.suppressNextObserverRescan = false
+                self.compressionState.isCompressing = false
+                self.compressionState.errorMessage = error.localizedDescription
+            }
+        }
+        taskStore.setCompressionTask(task)
+    }
+
+    func cancelVideoCompression() {
+        taskStore.cancelCompressionTask()
+        suppressNextObserverRescan = false
+        compressionState.isCompressing = false
+    }
+
+    func resetVideoCompressionState() {
+        taskStore.cancelCompressionTask()
+        compressionState.reset()
+    }
+
+    /// Safely deletes the original oversized video after the compressed copy was verified saved,
+    /// crediting net freed bytes to the Lifetime Space Freed counter.
+    @discardableResult
+    func deleteOriginalVideoAfterCompression(_ result: VideoCompressionResult) async -> Bool {
+        let originalID = result.originalItem.id
+        let originalAsset = items.first(where: { $0.id == originalID }).flatMap { resolveAsset(for: $0) }
+            ?? resolveAsset(for: result.originalItem)
+
+        compressionState.isDeletingOriginal = true
+        compressionState.errorMessage = nil
+        defer { compressionState.isDeletingOriginal = false }
+
+        do {
+            if let asset = originalAsset {
+                suppressNextObserverRescan = true
+                try await photoService.deleteAssets([asset])
+            }
+
+            let deletedIDs: Set<String> = [originalID]
+            items.removeAll { $0.id == originalID }
+            selectedItemIDs.remove(originalID)
+            swipeHistory.removeAll { $0.itemID == originalID }
+            swipeProgressStore.pruneIDs(deletedIDs)
+            swipeReviewedIDsBySession = swipeProgressStore.allReviewedSets()
+
+            recomputeLibraryTotals()
+            recomputeSummaryAnalytics()
+            recomputeFilteredState()
+            recomputeSwipeDeck()
+
+            let netSaved = result.savedBytes
+            recordLifetimeFreedBytes(netSaved)
+            showFreedToast(bytes: netSaved)
+            Haptics.notifySuccess()
+            return true
+        } catch {
+            suppressNextObserverRescan = false
+            compressionState.errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
     func setTimeGroupingMode(_ mode: TimeGroupingMode) {
         guard criteria.timeGroupingMode != mode else { return }
         Haptics.selectionChanged()
@@ -1141,6 +1286,25 @@ final class GalleryViewModel: ObservableObject {
         )
     }
 
+    @discardableResult
+    func loadLivePhoto(
+        for item: MediaItem,
+        targetSize: CGSize,
+        progressHandler: ((Double) -> Void)?,
+        completion: @escaping (_ livePhoto: PHLivePhoto?, _ isDegraded: Bool) -> Void
+    ) -> PHImageRequestID {
+        guard let asset = resolveAsset(for: item) else {
+            completion(nil, false)
+            return PHInvalidImageRequestID
+        }
+        return thumbnailLoader.requestLivePhoto(
+            for: asset,
+            targetSize: targetSize,
+            progressHandler: progressHandler,
+            completion: completion
+        )
+    }
+
     func inspectMetadata(for item: MediaItem) async -> MediaInspectionMetadata {
         guard let asset = resolveAsset(for: item) else {
             return MediaInspectionMetadata(fileName: item.id, frameRate: nil)
@@ -1242,7 +1406,9 @@ final class GalleryViewModel: ObservableObject {
         swipeRemainingItems = []
         swipeSessionFreedBytes = 0
         taskStore.cancelSimilarTask()
+        taskStore.cancelCompressionTask()
         similarProgressState.reset()
+        compressionState.reset()
         similarAnalysisResult = nil
         customBestShotByGroupID.removeAll()
         filteredTotalBytes = 0
@@ -1468,6 +1634,7 @@ private final class TaskStore: @unchecked Sendable {
     private var toastTask: Task<Void, Never>?
     private var debouncedRescanTask: Task<Void, Never>?
     private var similarTask: Task<Void, Never>?
+    private var compressionTask: Task<Void, Never>?
 
     func setScanTask(_ task: Task<Void, Never>) {
         lock.lock()
@@ -1509,6 +1676,14 @@ private final class TaskStore: @unchecked Sendable {
         oldTask?.cancel()
     }
 
+    func setCompressionTask(_ task: Task<Void, Never>) {
+        lock.lock()
+        let oldTask = compressionTask
+        compressionTask = task
+        lock.unlock()
+        oldTask?.cancel()
+    }
+
     func cancelScan() {
         lock.lock()
         let task = scanTask
@@ -1541,6 +1716,14 @@ private final class TaskStore: @unchecked Sendable {
         task?.cancel()
     }
 
+    func cancelCompressionTask() {
+        lock.lock()
+        let task = compressionTask
+        compressionTask = nil
+        lock.unlock()
+        task?.cancel()
+    }
+
     func cancelAll() {
         lock.lock()
         let sTask = scanTask
@@ -1548,16 +1731,19 @@ private final class TaskStore: @unchecked Sendable {
         let tTask = toastTask
         let rTask = debouncedRescanTask
         let simTask = similarTask
+        let compTask = compressionTask
         scanTask = nil
         observerTask = nil
         toastTask = nil
         debouncedRescanTask = nil
         similarTask = nil
+        compressionTask = nil
         lock.unlock()
         sTask?.cancel()
         oTask?.cancel()
         tTask?.cancel()
         rTask?.cancel()
         simTask?.cancel()
+        compTask?.cancel()
     }
 }

@@ -760,6 +760,91 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertTrue(deleted)
         XCTAssertEqual(viewModel.similarAnalysisResult?.similarGroups.first?.items.count, 2)
     }
+
+    func testVideoCompressionEstimationAndOriginalDeletionSavingsFlow() async {
+        let oversized4K = MediaItem(
+            id: "orig-4k",
+            kind: .video,
+            fileSize: 482_000_000,
+            isLocallyAvailable: true,
+            creationDate: Date(timeIntervalSince1970: 1_700_000_000),
+            pixelWidth: 3840,
+            pixelHeight: 2160,
+            duration: 134,
+            isFavorite: true
+        )
+        let smallClip = MediaItem(
+            id: "small-vid",
+            kind: .video,
+            fileSize: 15_000_000,
+            isLocallyAvailable: true,
+            pixelWidth: 1920,
+            pixelHeight: 1080,
+            duration: 12
+        )
+
+        let compactEst = VideoCompressionPreset.maxSavings720p.estimate(for: oversized4K)
+        let balancedEst = VideoCompressionPreset.balanced1080p.estimate(for: oversized4K)
+        let highEst = VideoCompressionPreset.highQualityHEVC.estimate(for: oversized4K)
+        XCTAssertLessThan(compactEst.estimatedOutputBytes, balancedEst.estimatedOutputBytes)
+        XCTAssertLessThan(balancedEst.estimatedOutputBytes, highEst.estimatedOutputBytes)
+
+        let compressedOutput = MediaItem(
+            id: "comp-1080p",
+            kind: .video,
+            fileSize: 118_000_000,
+            isLocallyAvailable: true,
+            creationDate: oversized4K.creationDate,
+            pixelWidth: 1920,
+            pixelHeight: 1080,
+            duration: 134,
+            isFavorite: true
+        )
+
+        let mockPhotoService = MockPhotoLibraryService(initialState: .authorized)
+        mockPhotoService.snapshotsToEmit = [
+            LibraryScanSnapshot(
+                items: [oversized4K, smallClip],
+                scannedCount: 2,
+                totalCount: 2,
+                totalBytes: 497_000_000,
+                localBytes: 497_000_000,
+                isCompleted: true
+            )
+        ]
+
+        let mockCompressor = MockVideoCompressionService()
+        mockCompressor.compressedOutputToReturn = compressedOutput
+
+        let viewModel = GalleryViewModel(
+            photoService: mockPhotoService,
+            thumbnailLoader: MockThumbnailCache(),
+            videoCompressor: mockCompressor
+        )
+
+        viewModel.startScan()
+        try? await Task.sleep(nanoseconds: 150_000_000)
+
+        XCTAssertEqual(viewModel.quickCleanupStats.compressibleVideoCount, 1)
+        XCTAssertEqual(viewModel.compressibleVideos.map(\.id), ["orig-4k"])
+
+        viewModel.startVideoCompression(for: oversized4K, preset: .balanced1080p)
+        try? await Task.sleep(nanoseconds: 150_000_000)
+
+        guard let result = viewModel.compressionState.result else {
+            XCTFail("Expected compression result")
+            return
+        }
+        XCTAssertEqual(result.savedBytes, 364_000_000)
+        XCTAssertTrue(result.comparisonSummary.contains("→"))
+        XCTAssertTrue(viewModel.items.contains(where: { $0.id == "comp-1080p" }))
+
+        let deletedOriginal = await viewModel.deleteOriginalVideoAfterCompression(result)
+        XCTAssertTrue(deletedOriginal)
+        XCTAssertFalse(viewModel.items.contains(where: { $0.id == "orig-4k" }))
+        XCTAssertTrue(viewModel.items.contains(where: { $0.id == "comp-1080p" }))
+        XCTAssertEqual(viewModel.lifetimeFreedBytes, 364_000_000)
+    }
 }
 
 // MARK: - Test Doubles
@@ -856,6 +941,15 @@ private final class MockThumbnailCache: ThumbnailLoading {
         PHInvalidImageRequestID
     }
 
+    func requestLivePhoto(
+        for asset: PHAsset,
+        targetSize: CGSize,
+        progressHandler: ((Double) -> Void)?,
+        completion: @escaping (PHLivePhoto?, Bool) -> Void
+    ) -> PHImageRequestID {
+        PHInvalidImageRequestID
+    }
+
     func inspectMetadata(for asset: PHAsset) async -> MediaInspectionMetadata {
         MediaInspectionMetadata(fileName: asset.localIdentifier, frameRate: nil)
     }
@@ -883,6 +977,51 @@ private final class MockSimilarMediaService: SimilarMediaAnalyzing {
                     processedCount: items.count,
                     totalCount: items.count,
                     statusMessage: "Selesai",
+                    result: result,
+                    isCompleted: true
+                )
+            )
+            continuation.finish()
+        }
+    }
+}
+
+private final class MockVideoCompressionService: VideoCompressionServicing {
+    var compressedOutputToReturn: MediaItem?
+
+    func compressVideo(
+        item: MediaItem,
+        asset: PHAsset?,
+        preset: VideoCompressionPreset
+    ) -> AsyncThrowingStream<VideoCompressionUpdate, Error> {
+        let compressed = compressedOutputToReturn ?? MediaItem(
+            id: "mock-compressed",
+            kind: item.kind,
+            fileSize: max(1_000_000, item.fileSize / 2),
+            isLocallyAvailable: true,
+            creationDate: item.creationDate,
+            isFavorite: item.isFavorite
+        )
+        let result = VideoCompressionResult(
+            originalItem: item,
+            compressedItem: compressed,
+            preset: preset,
+            originalBytes: item.fileSize,
+            compressedBytes: compressed.fileSize
+        )
+        return AsyncThrowingStream { continuation in
+            continuation.yield(
+                VideoCompressionUpdate(
+                    progress: 0.5,
+                    statusMessage: "Mengompres video (50%)…",
+                    result: nil,
+                    isCompleted: false
+                )
+            )
+            continuation.yield(
+                VideoCompressionUpdate(
+                    progress: 1.0,
+                    statusMessage: "Kompresi selesai!",
                     result: result,
                     isCompleted: true
                 )

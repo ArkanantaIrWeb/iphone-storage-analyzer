@@ -32,11 +32,13 @@ Dokumentasi teknis lengkap aplikasi iOS **Storage Analyzer** (`com.storageanalyz
   - [`StorageAnalyzer/Models/FilterModels.swift`](StorageAnalyzer/Models/FilterModels.swift)
   - [`StorageAnalyzer/Models/SwipeSessionModels.swift`](StorageAnalyzer/Models/SwipeSessionModels.swift) — `SwipeSessionFilter`, `SwipeDecision`, dan `SwipeProgressStore` (`UserDefaults`).
   - [`StorageAnalyzer/Models/SimilarMediaModels.swift`](StorageAnalyzer/Models/SimilarMediaModels.swift) — `SimilaritySensitivity`, `SimilarPhotoGroup`, `SimilarClusteringEngine` (clustering berjendela temporal/dimensi O(N) & auto best-shot), dan `SimilarAnalysisCache`.
+  - [`StorageAnalyzer/Models/VideoCompressionModels.swift`](StorageAnalyzer/Models/VideoCompressionModels.swift) — `VideoCompressionPreset` (`Hemat Maksimal` 720p HEVC, `Seimbang` 1080p HEVC, `Kualitas Tinggi` HEVC), `VideoCompressionEstimate`, dan `VideoCompressionResult`.
 - **Services**
   - [`StorageAnalyzer/Services/PhotoLibraryService.swift`](StorageAnalyzer/Services/PhotoLibraryService.swift)
   - [`StorageAnalyzer/Services/ScanMetadataCache.swift`](StorageAnalyzer/Services/ScanMetadataCache.swift)
   - [`StorageAnalyzer/Services/PhotoThumbnailCache.swift`](StorageAnalyzer/Services/PhotoThumbnailCache.swift)
   - [`StorageAnalyzer/Services/SimilarMediaService.swift`](StorageAnalyzer/Services/SimilarMediaService.swift) — Analisis lokal `Vision` (`VNGenerateImageFeaturePrintRequest` Revision 1) + heuristik ketajaman Laplacian (`ImageSharpnessEvaluator`).
+  - [`StorageAnalyzer/Services/VideoCompressionService.swift`](StorageAnalyzer/Services/VideoCompressionService.swift) — Kompresor HEVC berbasis `AVAssetExportSession` di background dengan pelestarian metadata asli (`creationDate`, `location`, `isFavorite`) saat menyimpan via `PHPhotoLibrary`.
 - **ViewModel**
   - [`StorageAnalyzer/ViewModels/GalleryViewModel.swift`](StorageAnalyzer/ViewModels/GalleryViewModel.swift)
 - **Views & Components**
@@ -44,6 +46,7 @@ Dokumentasi teknis lengkap aplikasi iOS **Storage Analyzer** (`com.storageanalyz
   - [`StorageAnalyzer/Views/PermissionView.swift`](StorageAnalyzer/Views/PermissionView.swift)
   - [`StorageAnalyzer/Views/SummaryCockpitView.swift`](StorageAnalyzer/Views/SummaryCockpitView.swift) — Tab 1 (`Ringkasan`): `.insetGrouped` Apple iPhone Storage Dashboard Cockpit + peluncuran langsung Swipe, Foto Mirip & Buram, dan Jelajah.
   - [`StorageAnalyzer/Views/SimilarPhotosView.swift`](StorageAnalyzer/Views/SimilarPhotosView.swift) — Tampilan *Foto Mirip & Buram*: perbandingan horizontal ber-badge *Terbaik*, tombol 1-ketuk *Pilih Semua Duplikat (Sisakan Terbaik)*, grid *Foto Buram*, dan sinkronisasi keranjang.
+  - [`StorageAnalyzer/Views/VideoCompressorView.swift`](StorageAnalyzer/Views/VideoCompressorView.swift) — Daftar video > 30 MB & studio kompresi HEVC 3 preset dengan estimasi ukuran langsung, progres real-time, dan alur hapus aman video asli.
   - [`StorageAnalyzer/Views/GalleryView.swift`](StorageAnalyzer/Views/GalleryView.swift) — Tab 2 (`Jelajah`): full-bleed Explorer grid & detail list.
   - [`StorageAnalyzer/Views/SwipeTriageView.swift`](StorageAnalyzer/Views/SwipeTriageView.swift) — Tab 3 (`Swipe`): pengalaman Swipe-to-Clean lengkap dengan pemilih sesi, dek kartu spring-physics, ringkasan selesai, dan sinkronisasi keranjang.
   - [`StorageAnalyzer/Views/MediaThumbnailView.swift`](StorageAnalyzer/Views/MediaThumbnailView.swift)

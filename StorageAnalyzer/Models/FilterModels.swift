@@ -369,10 +369,14 @@ struct MonthStorageSummary: Identifiable, Equatable, Hashable {
 
 /// Live counts and sizes powering the Dashboard "Pembersihan Cepat" rows.
 struct QuickCleanupStats: Equatable {
+    static let compressibleVideoThresholdBytes = Int64(30 * SizeFilter.bytesPerMB)
+
     let bigVideoCount: Int
     let bigVideoBytes: Int64
     let screenshotAndRecordingCount: Int
     let screenshotAndRecordingBytes: Int64
+    let compressibleVideoCount: Int
+    let compressibleVideoBytes: Int64
     let totalReclaimableEstimateBytes: Int64
 
     static let empty = QuickCleanupStats(
@@ -380,6 +384,8 @@ struct QuickCleanupStats: Equatable {
         bigVideoBytes: 0,
         screenshotAndRecordingCount: 0,
         screenshotAndRecordingBytes: 0,
+        compressibleVideoCount: 0,
+        compressibleVideoBytes: 0,
         totalReclaimableEstimateBytes: 0
     )
 
@@ -389,6 +395,10 @@ struct QuickCleanupStats: Equatable {
 
     var formattedScreenshotAndRecordingSize: String {
         MediaSizeFormatter.string(fromByteCount: screenshotAndRecordingBytes)
+    }
+
+    var formattedCompressibleVideoSize: String {
+        MediaSizeFormatter.string(fromByteCount: compressibleVideoBytes)
     }
 
     var formattedReclaimableEstimate: String {
@@ -527,15 +537,22 @@ struct FilterCriteria: Equatable {
 
     static func quickCleanupStats(from items: [MediaItem]) -> QuickCleanupStats {
         let bigVideoThreshold = Int64(50 * SizeFilter.bytesPerMB)
+        let compressibleThreshold = QuickCleanupStats.compressibleVideoThresholdBytes
         var bigVideoCount = 0
         var bigVideoBytes: Int64 = 0
         var srCount = 0
         var srBytes: Int64 = 0
+        var compCount = 0
+        var compBytes: Int64 = 0
 
         for item in items {
             if item.kind == .video && item.fileSize > bigVideoThreshold {
                 bigVideoCount += 1
                 bigVideoBytes += item.fileSize
+            }
+            if (item.kind == .video || item.kind == .screenRecording) && item.fileSize > compressibleThreshold {
+                compCount += 1
+                compBytes += item.fileSize
             }
             if item.kind == .screenshot || item.kind == .screenRecording {
                 srCount += 1
@@ -548,6 +565,8 @@ struct FilterCriteria: Equatable {
             bigVideoBytes: bigVideoBytes,
             screenshotAndRecordingCount: srCount,
             screenshotAndRecordingBytes: srBytes,
+            compressibleVideoCount: compCount,
+            compressibleVideoBytes: compBytes,
             totalReclaimableEstimateBytes: bigVideoBytes + srBytes
         )
     }

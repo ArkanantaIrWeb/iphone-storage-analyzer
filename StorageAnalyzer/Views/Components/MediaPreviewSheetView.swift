@@ -1,21 +1,27 @@
 import AVKit
 import Photos
+import PhotosUI
 import SwiftUI
 
-/// Full-screen media inspection modal supporting zoomable photos, native `AVPlayer` video playback,
-/// adjacent item stepping, in-preview selection toggling, and exact PhotoKit/AVFoundation metadata.
+/// Full-screen media inspection modal supporting zoomable photos, genuine `PHLivePhotoView` playback,
+/// native `AVPlayer` video playback, vertical swipe-down dismiss, HEVC video compression entry, and exact metadata.
 struct MediaPreviewSheetView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var viewModel: GalleryViewModel
 
     @State private var currentItem: MediaItem
     @State private var fullImage: UIImage?
+    @State private var livePhoto: PHLivePhoto?
+    @State private var livePhotoPlaybackNonce = 0
     @State private var player: AVPlayer?
     @State private var metadata: MediaInspectionMetadata?
     @State private var activeRequestID: PHImageRequestID = PHInvalidImageRequestID
     @State private var downloadProgress: Double?
     @State private var isLoadingMedia = true
     @State private var isShowingMetadata = true
+    @State private var isShowingCompressor = false
+    @State private var dismissDragOffsetY: CGFloat = 0
 
     init(viewModel: GalleryViewModel, item: MediaItem) {
         self.viewModel = viewModel
@@ -24,6 +30,14 @@ struct MediaPreviewSheetView: View {
 
     private var isVideoKind: Bool {
         currentItem.kind == .video || currentItem.kind == .screenRecording
+    }
+
+    private var isLivePhotoKind: Bool {
+        currentItem.kind == .livePhoto
+    }
+
+    private var canCompressVideo: Bool {
+        isVideoKind && currentItem.fileSize > QuickCleanupStats.compressibleVideoThresholdBytes
     }
 
     private var isSelected: Bool {
@@ -52,19 +66,30 @@ struct MediaPreviewSheetView: View {
     }()
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        let dragProgress = min(1.0, max(0.0, dismissDragOffsetY / 240.0))
+
+        return ZStack {
+            Color.black
+                .opacity(1.0 - (0.55 * dragProgress))
+                .ignoresSafeArea()
 
             mediaContentView
                 .ignoresSafeArea(edges: isVideoKind ? [] : .all)
+                .offset(y: dismissDragOffsetY)
+                .scaleEffect(reduceMotion ? 1.0 : (1.0 - (0.12 * dragProgress)))
 
             VStack(spacing: 0) {
                 topBar
                 Spacer()
                 bottomInspectionPanel
             }
+            .opacity(max(0.0, 1.0 - (dragProgress * 1.4)))
         }
         .preferredColorScheme(.dark)
+        .simultaneousGesture(verticalSwipeDismissGesture)
+        .sheet(isPresented: $isShowingCompressor) {
+            VideoCompressorView(viewModel: viewModel, initialItem: currentItem)
+        }
         .onAppear {
             loadMediaAndMetadata(for: currentItem)
         }
@@ -77,6 +102,30 @@ struct MediaPreviewSheetView: View {
         }
     }
 
+    private var verticalSwipeDismissGesture: some Gesture {
+        DragGesture(minimumDistance: 22)
+            .onChanged { value in
+                guard value.translation.height > 0,
+                      abs(value.translation.height) > abs(value.translation.width) * 1.35 else {
+                    return
+                }
+                dismissDragOffsetY = value.translation.height
+            }
+            .onEnded { value in
+                guard dismissDragOffsetY > 0 else { return }
+                if value.translation.height > 110 || value.predictedEndTranslation.height > 200 {
+                    dismiss()
+                } else {
+                    let spring: Animation? = reduceMotion
+                        ? nil
+                        : .interpolatingSpring(stiffness: 320, damping: 26)
+                    withAnimation(spring) {
+                        dismissDragOffsetY = 0
+                    }
+                }
+            }
+    }
+
     // MARK: - Media Viewport
 
     @ViewBuilder
@@ -84,6 +133,12 @@ struct MediaPreviewSheetView: View {
         if isVideoKind {
             if let player = player {
                 VideoPlayer(player: player)
+            } else {
+                loadingPlaceholder
+            }
+        } else if isLivePhotoKind {
+            if let livePhoto = livePhoto {
+                LivePhotoPlayerView(livePhoto: livePhoto, playbackTrigger: livePhotoPlaybackNonce)
             } else {
                 loadingPlaceholder
             }
@@ -107,7 +162,11 @@ struct MediaPreviewSheetView: View {
                     .font(.system(size: 13, weight: .medium).monospacedDigit())
                     .foregroundColor(.white.opacity(0.85))
             } else if isLoadingMedia {
-                Text(isVideoKind ? "Menyiapkan Video…" : "Memuat Resolusi Penuh…")
+                Text(
+                    isVideoKind
+                        ? "Menyiapkan Video…"
+                        : (isLivePhotoKind ? "Memuat Live Photo…" : "Memuat Resolusi Penuh…")
+                )
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(.white.opacity(0.75))
             }
@@ -155,19 +214,60 @@ struct MediaPreviewSheetView: View {
 
             Spacer()
 
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    isShowingMetadata.toggle()
+            HStack(spacing: 8) {
+                if isLivePhotoKind && livePhoto != nil {
+                    Button {
+                        Haptics.selectionChanged()
+                        livePhotoPlaybackNonce &+= 1
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "livephoto")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text("LIVE")
+                                .font(.system(size: 12, weight: .bold))
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial)
+                        .clipShape(Capsule())
+                    }
+                    .accessibilityLabel("Putar Live Photo")
                 }
-            } label: {
-                Image(systemName: isShowingMetadata ? "info.circle.fill" : "info.circle")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundColor(.white)
-                    .frame(width: 36, height: 36)
-                    .background(.ultraThinMaterial)
-                    .clipShape(Circle())
+
+                if canCompressVideo {
+                    Button {
+                        player?.pause()
+                        isShowingCompressor = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.down.right.and.arrow.up.left")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text("Kompres")
+                                .font(.system(size: 12, weight: .bold))
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(Color.teal.opacity(0.85)))
+                    }
+                    .accessibilityLabel("Kompres Video Ini")
+                }
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isShowingMetadata.toggle()
+                    }
+                } label: {
+                    Image(systemName: isShowingMetadata ? "info.circle.fill" : "info.circle")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 36, height: 36)
+                        .background(.ultraThinMaterial)
+                        .clipShape(Circle())
+                }
+                .accessibilityLabel("Toggle Metadata Details")
             }
-            .accessibilityLabel("Toggle Metadata Details")
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)
@@ -362,6 +462,26 @@ struct MediaPreviewSheetView: View {
                     }
                 }
             )
+        } else if targetItem.kind == .livePhoto {
+            activeRequestID = viewModel.loadLivePhoto(
+                for: targetItem,
+                targetSize: CGSize(width: 1200, height: 1200),
+                progressHandler: { progress in
+                    guard self.currentItem.id == targetID else { return }
+                    self.downloadProgress = progress
+                },
+                completion: { loadedLivePhoto, isDegraded in
+                    guard self.currentItem.id == targetID else { return }
+                    if let loadedLivePhoto = loadedLivePhoto {
+                        self.livePhoto = loadedLivePhoto
+                    }
+                    if !isDegraded {
+                        self.isLoadingMedia = false
+                        self.downloadProgress = nil
+                        self.activeRequestID = PHInvalidImageRequestID
+                    }
+                }
+            )
         } else {
             activeRequestID = viewModel.loadFullResolutionImage(
                 for: targetItem,
@@ -392,7 +512,42 @@ struct MediaPreviewSheetView: View {
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil
+        livePhoto = nil
         fullImage = nil
+    }
+}
+
+// MARK: - Native PHLivePhotoView Host
+
+private struct LivePhotoPlayerView: UIViewRepresentable {
+    let livePhoto: PHLivePhoto
+    let playbackTrigger: Int
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> PHLivePhotoView {
+        let view = PHLivePhotoView()
+        view.contentMode = .scaleAspectFit
+        view.backgroundColor = .clear
+        view.isMuted = false
+        view.livePhoto = livePhoto
+        return view
+    }
+
+    func updateUIView(_ uiView: PHLivePhotoView, context: Context) {
+        if uiView.livePhoto !== livePhoto {
+            uiView.livePhoto = livePhoto
+        }
+        if context.coordinator.lastPlaybackTrigger != playbackTrigger {
+            context.coordinator.lastPlaybackTrigger = playbackTrigger
+            uiView.startPlayback(with: .full)
+        }
+    }
+
+    final class Coordinator {
+        var lastPlaybackTrigger = 0
     }
 }
 
