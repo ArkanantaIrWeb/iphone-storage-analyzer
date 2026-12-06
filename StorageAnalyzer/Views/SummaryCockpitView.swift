@@ -124,21 +124,24 @@ struct SummaryCockpitView: View {
                 }
             }
 
-            Button {
-                comingSoonTitle = "Foto Mirip & Buram"
-                comingSoonMessage = "Deteksi otomatis foto kembar, burst, dan buram menggunakan Apple Vision on-device akan hadir pada pembaruan berikutnya."
+            NavigationLink {
+                SimilarPhotosView(viewModel: viewModel)
             } label: {
                 QuickCleanupRowView(
                     iconName: "square.on.square",
                     iconColor: .purple,
                     title: "Foto Mirip & Buram",
                     subtitle: "Deteksi kemiripan on-device",
-                    trailingPrimary: "Segera Hadir",
-                    trailingSecondary: nil,
-                    isPlaceholder: true
+                    trailingPrimary: viewModel.similarAnalysisResult != nil
+                        ? viewModel.formattedSimilarAndBlurryReclaimableSize
+                        : "Pindai",
+                    trailingSecondary: viewModel.similarAnalysisResult != nil
+                        ? "\(viewModel.similarAndBlurryTotalCandidateCount) item"
+                        : "Apple Vision",
+                    isPlaceholder: false,
+                    showsChevron: false
                 )
             }
-            .buttonStyle(.plain)
 
             HStack(spacing: 10) {
                 Button(action: viewModel.openScreenshotsAndRecordingsInExplorer) {
@@ -356,6 +359,7 @@ private struct QuickCleanupRowView: View {
     let trailingPrimary: String
     let trailingSecondary: String?
     let isPlaceholder: Bool
+    var showsChevron: Bool = true
 
     var body: some View {
         HStack(spacing: 12) {
@@ -384,10 +388,12 @@ private struct QuickCleanupRowView: View {
                 }
             }
 
-            Image(systemName: "chevron.right")
-                .font(.caption.bold())
-                .foregroundStyle(Color(UIColor.tertiaryLabel))
-                .accessibilityHidden(true)
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.caption.bold())
+                    .foregroundStyle(Color(UIColor.tertiaryLabel))
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())

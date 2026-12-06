@@ -31,16 +31,19 @@ Dokumentasi teknis lengkap aplikasi iOS **Storage Analyzer** (`com.storageanalyz
   - [`StorageAnalyzer/Models/MediaItem.swift`](StorageAnalyzer/Models/MediaItem.swift)
   - [`StorageAnalyzer/Models/FilterModels.swift`](StorageAnalyzer/Models/FilterModels.swift)
   - [`StorageAnalyzer/Models/SwipeSessionModels.swift`](StorageAnalyzer/Models/SwipeSessionModels.swift) — `SwipeSessionFilter`, `SwipeDecision`, dan `SwipeProgressStore` (`UserDefaults`).
+  - [`StorageAnalyzer/Models/SimilarMediaModels.swift`](StorageAnalyzer/Models/SimilarMediaModels.swift) — `SimilaritySensitivity`, `SimilarPhotoGroup`, `SimilarClusteringEngine` (clustering berjendela temporal/dimensi O(N) & auto best-shot), dan `SimilarAnalysisCache`.
 - **Services**
   - [`StorageAnalyzer/Services/PhotoLibraryService.swift`](StorageAnalyzer/Services/PhotoLibraryService.swift)
   - [`StorageAnalyzer/Services/ScanMetadataCache.swift`](StorageAnalyzer/Services/ScanMetadataCache.swift)
   - [`StorageAnalyzer/Services/PhotoThumbnailCache.swift`](StorageAnalyzer/Services/PhotoThumbnailCache.swift)
+  - [`StorageAnalyzer/Services/SimilarMediaService.swift`](StorageAnalyzer/Services/SimilarMediaService.swift) — Analisis lokal `Vision` (`VNGenerateImageFeaturePrintRequest` Revision 1) + heuristik ketajaman Laplacian (`ImageSharpnessEvaluator`).
 - **ViewModel**
   - [`StorageAnalyzer/ViewModels/GalleryViewModel.swift`](StorageAnalyzer/ViewModels/GalleryViewModel.swift)
 - **Views & Components**
   - [`StorageAnalyzer/Views/ContentView.swift`](StorageAnalyzer/Views/ContentView.swift) — 3-tab `TabView` root container (`Ringkasan`, `Jelajah`, `Swipe`) + permission gate.
   - [`StorageAnalyzer/Views/PermissionView.swift`](StorageAnalyzer/Views/PermissionView.swift)
-  - [`StorageAnalyzer/Views/SummaryCockpitView.swift`](StorageAnalyzer/Views/SummaryCockpitView.swift) — Tab 1 (`Ringkasan`): `.insetGrouped` Apple iPhone Storage Dashboard Cockpit + peluncuran langsung Swipe & Jelajah untuk kategori dan seluruh bulan (`AllMonthsListView`).
+  - [`StorageAnalyzer/Views/SummaryCockpitView.swift`](StorageAnalyzer/Views/SummaryCockpitView.swift) — Tab 1 (`Ringkasan`): `.insetGrouped` Apple iPhone Storage Dashboard Cockpit + peluncuran langsung Swipe, Foto Mirip & Buram, dan Jelajah.
+  - [`StorageAnalyzer/Views/SimilarPhotosView.swift`](StorageAnalyzer/Views/SimilarPhotosView.swift) — Tampilan *Foto Mirip & Buram*: perbandingan horizontal ber-badge *Terbaik*, tombol 1-ketuk *Pilih Semua Duplikat (Sisakan Terbaik)*, grid *Foto Buram*, dan sinkronisasi keranjang.
   - [`StorageAnalyzer/Views/GalleryView.swift`](StorageAnalyzer/Views/GalleryView.swift) — Tab 2 (`Jelajah`): full-bleed Explorer grid & detail list.
   - [`StorageAnalyzer/Views/SwipeTriageView.swift`](StorageAnalyzer/Views/SwipeTriageView.swift) — Tab 3 (`Swipe`): pengalaman Swipe-to-Clean lengkap dengan pemilih sesi, dek kartu spring-physics, ringkasan selesai, dan sinkronisasi keranjang.
   - [`StorageAnalyzer/Views/MediaThumbnailView.swift`](StorageAnalyzer/Views/MediaThumbnailView.swift)

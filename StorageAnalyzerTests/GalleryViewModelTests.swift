@@ -564,6 +564,202 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertTrue(deleted)
         XCTAssertEqual(viewModel.swipeSessionFreedBytes, 200_000_000)
     }
+
+    func testWindowedClusteringAndBestShotSelection() {
+        let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let withinWindow = baseDate.addingTimeInterval(45)
+        let outsideWindow = baseDate.addingTimeInterval(600)
+
+        let p1 = MediaItem(
+            id: "p1",
+            kind: .photo,
+            fileSize: 3_000_000,
+            isLocallyAvailable: true,
+            creationDate: baseDate,
+            pixelWidth: 4032,
+            pixelHeight: 3024,
+            isFavorite: false
+        )
+        let p2 = MediaItem(
+            id: "p2",
+            kind: .livePhoto,
+            fileSize: 6_000_000,
+            isLocallyAvailable: true,
+            creationDate: withinWindow,
+            pixelWidth: 4032,
+            pixelHeight: 3024,
+            isFavorite: true
+        )
+        let pFarUniqueSize = MediaItem(
+            id: "p3",
+            kind: .photo,
+            fileSize: 2_500_000,
+            isLocallyAvailable: true,
+            creationDate: outsideWindow,
+            pixelWidth: 1200,
+            pixelHeight: 1600,
+            isFavorite: false
+        )
+        let s1 = MediaItem(
+            id: "s1",
+            kind: .screenshot,
+            fileSize: 1_200_000,
+            isLocallyAvailable: true,
+            creationDate: outsideWindow.addingTimeInterval(2_000),
+            pixelWidth: 1170,
+            pixelHeight: 2532
+        )
+        let s2 = MediaItem(
+            id: "s2",
+            kind: .screenshot,
+            fileSize: 1_210_000,
+            isLocallyAvailable: true,
+            creationDate: outsideWindow.addingTimeInterval(9_000),
+            pixelWidth: 1170,
+            pixelHeight: 2532
+        )
+
+        let pairs = SimilarClusteringEngine.buildCandidatePairs(from: [p1, p2, pFarUniqueSize, s1, s2])
+        let pairKeys = Set(pairs.map { "\($0.lhsID)|\($0.rhsID)" })
+
+        // Temporal pair (within 120s) + exact pixel-dimension pair for distant screenshots
+        XCTAssertTrue(pairKeys.contains("p1|p2"))
+        XCTAssertTrue(pairKeys.contains("s1|s2"))
+        // Far photo with unique dimensions should NOT be compared to everything (avoids O(N²))
+        XCTAssertFalse(pairKeys.contains("p1|p3"))
+
+        // Auto-Best Shot prioritizes isFavorite, sharpness tier, resolution, then Live Photo
+        let favoriteWinner = SimilarClusteringEngine.selectBestShot(in: [p1, p2], sharpnessByID: ["p1": 500, "p2": 100])
+        XCTAssertEqual(favoriteWinner.id, "p2")
+
+        let unfavLive = MediaItem(id: "live", kind: .livePhoto, fileSize: 4_000_000, isLocallyAvailable: true, pixelWidth: 4032, pixelHeight: 3024)
+        let unfavStill = MediaItem(id: "still", kind: .photo, fileSize: 3_000_000, isLocallyAvailable: true, pixelWidth: 4032, pixelHeight: 3024)
+        let sharpWinner = SimilarClusteringEngine.selectBestShot(
+            in: [unfavLive, unfavStill],
+            sharpnessByID: ["live": 120, "still": 280]
+        )
+        XCTAssertEqual(sharpWinner.id, "still")
+
+        let liveTieWinner = SimilarClusteringEngine.selectBestShot(
+            in: [unfavLive, unfavStill],
+            sharpnessByID: ["live": 200, "still": 202]
+        )
+        XCTAssertEqual(liveTieWinner.id, "live")
+    }
+
+    func testImageSharpnessEvaluatorDistinguishesSharpVsFlatBlur() {
+        let size = CGSize(width: 96, height: 96)
+
+        // Flat single-tone image -> blurry / zero edge variance
+        let flatRenderer = UIGraphicsImageRenderer(size: size)
+        let flatImage = flatRenderer.image { ctx in
+            UIColor.gray.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+        }
+
+        // High-contrast checkerboard image -> tack sharp
+        let sharpRenderer = UIGraphicsImageRenderer(size: size)
+        let sharpImage = sharpRenderer.image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            UIColor.black.setFill()
+            for y in stride(from: 0, to: 96, by: 12) {
+                for x in stride(from: 0, to: 96, by: 12) where ((x + y) / 12) % 2 == 0 {
+                    ctx.fill(CGRect(x: x, y: y, width: 12, height: 12))
+                }
+            }
+        }
+
+        let flatScore = ImageSharpnessEvaluator.computeSharpnessScore(for: flatImage.cgImage!)
+        let sharpScore = ImageSharpnessEvaluator.computeSharpnessScore(for: sharpImage.cgImage!)
+
+        XCTAssertLessThan(flatScore, SimilarClusteringEngine.blurrySharpnessThreshold)
+        XCTAssertGreaterThan(sharpScore, SimilarClusteringEngine.blurrySharpnessThreshold * 4)
+    }
+
+    func testSimilarAnalysisCacheRoundTripAndBestShotSwapInViewModel() async throws {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("test_similar_cache_\(UUID().uuidString).plist")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let cache = SimilarAnalysisCache(cacheURL: tempURL)
+        let snap = CachedSimilarSnapshot(
+            version: SimilarAnalysisCache.currentVersion,
+            analyzedPhotoIDs: ["a", "b", "c", "blur"],
+            edges: [
+                SimilarityEdge(lhsID: "a", rhsID: "b", distance: 0.28),
+                SimilarityEdge(lhsID: "b", rhsID: "c", distance: 0.68)
+            ],
+            sharpnessScoresByID: ["a": 240, "b": 120, "c": 110, "blur": 14],
+            blurryIDs: ["blur"]
+        )
+        cache.saveSnapshot(snap)
+        Thread.sleep(forTimeInterval: 0.15)
+        XCTAssertEqual(cache.loadSnapshot(), snap)
+
+        // End-to-end ViewModel integration with sensitivity toggle & Best Shot swap
+        let itemA = MediaItem(id: "a", kind: .photo, fileSize: 4_000_000, isLocallyAvailable: true, pixelWidth: 4032, pixelHeight: 3024)
+        let itemB = MediaItem(id: "b", kind: .photo, fileSize: 3_500_000, isLocallyAvailable: true, pixelWidth: 4032, pixelHeight: 3024)
+        let itemC = MediaItem(id: "c", kind: .photo, fileSize: 3_000_000, isLocallyAvailable: true, pixelWidth: 4032, pixelHeight: 3024)
+        let itemBlur = MediaItem(id: "blur", kind: .photo, fileSize: 2_000_000, isLocallyAvailable: true, pixelWidth: 4032, pixelHeight: 3024)
+
+        let mockPhotoService = MockPhotoLibraryService(initialState: .authorized)
+        mockPhotoService.snapshotsToEmit = [
+            LibraryScanSnapshot(
+                items: [itemA, itemB, itemC, itemBlur],
+                scannedCount: 4,
+                totalCount: 4,
+                totalBytes: 12_500_000,
+                localBytes: 12_500_000,
+                isCompleted: true
+            )
+        ]
+
+        let mockSimilar = MockSimilarMediaService()
+        mockSimilar.resultToReturn = SimilarClusteringEngine.buildAnalysisResult(
+            eligibleItems: [itemA, itemB, itemC, itemBlur],
+            edges: snap.edges,
+            sharpnessScoresByID: snap.sharpnessScoresByID,
+            blurryIDs: ["blur"],
+            analyzedPhotoIDs: ["a", "b", "c", "blur"],
+            sensitivity: .strict
+        )
+
+        let viewModel = GalleryViewModel(
+            photoService: mockPhotoService,
+            thumbnailLoader: MockThumbnailCache(),
+            similarAnalyzer: mockSimilar
+        )
+        viewModel.startScan()
+        try? await Task.sleep(nanoseconds: 150_000_000)
+
+        // Cached load ran automatically after scan completion
+        XCTAssertEqual(viewModel.similarAnalysisResult?.similarGroups.count, 1)
+        XCTAssertEqual(viewModel.similarAnalysisResult?.similarGroups.first?.items.map(\.id).sorted(), ["a", "b"])
+        XCTAssertEqual(viewModel.similarAnalysisResult?.blurryItems.map(\.id), ["blur"])
+
+        // Selecting all duplicates keeps Best Shot ("a") unselected and queues "b"
+        viewModel.selectAllNonBestDuplicates()
+        XCTAssertFalse(viewModel.isSelected(itemA))
+        XCTAssertTrue(viewModel.isSelected(itemB))
+
+        // Swapping Best Shot to "b" protects "b" and queues "a"
+        if let group = viewModel.similarAnalysisResult?.similarGroups.first {
+            viewModel.swapBestShot(itemB, in: group)
+            XCTAssertEqual(viewModel.effectiveBestShotID(for: group), "b")
+            XCTAssertFalse(viewModel.isSelected(itemB))
+            XCTAssertTrue(viewModel.isSelected(itemA))
+        }
+
+        // Switching sensitivity to .similar re-clusters edge b-c immediately -> group grows to [a, b, c]
+        viewModel.similaritySensitivity = .similar
+        XCTAssertEqual(viewModel.similarAnalysisResult?.similarGroups.first?.items.count, 3)
+
+        // Deleting selected items reconciles remaining items inside similar groups
+        let deleted = await viewModel.deleteSelectedItems()
+        XCTAssertTrue(deleted)
+        XCTAssertEqual(viewModel.similarAnalysisResult?.similarGroups.first?.items.count, 2)
+    }
 }
 
 // MARK: - Test Doubles
@@ -662,5 +858,36 @@ private final class MockThumbnailCache: ThumbnailLoading {
 
     func inspectMetadata(for asset: PHAsset) async -> MediaInspectionMetadata {
         MediaInspectionMetadata(fileName: asset.localIdentifier, frameRate: nil)
+    }
+}
+
+private final class MockSimilarMediaService: SimilarMediaAnalyzing {
+    var resultToReturn: SimilarAnalysisResult?
+
+    func loadCachedAnalysis(
+        for items: [MediaItem],
+        sensitivity: SimilaritySensitivity
+    ) async -> SimilarAnalysisResult? {
+        resultToReturn
+    }
+
+    func analyzeLibrary(
+        items: [MediaItem],
+        sensitivity: SimilaritySensitivity,
+        ignoreCache: Bool
+    ) -> AsyncThrowingStream<SimilarAnalysisUpdate, Error> {
+        let result = resultToReturn
+        return AsyncThrowingStream { continuation in
+            continuation.yield(
+                SimilarAnalysisUpdate(
+                    processedCount: items.count,
+                    totalCount: items.count,
+                    statusMessage: "Selesai",
+                    result: result,
+                    isCompleted: true
+                )
+            )
+            continuation.finish()
+        }
     }
 }

@@ -105,6 +105,29 @@ final class ScanProgressState: ObservableObject {
     }
 }
 
+/// Isolated observable progress ticks for on-device Vision similar/blurry scanning.
+@MainActor
+final class SimilarScanProgressState: ObservableObject {
+    @Published var isAnalyzing = false
+    @Published var processedCount = 0
+    @Published var totalCount = 0
+    @Published var statusMessage = "Siap memindai"
+    @Published var errorMessage: String?
+
+    var fraction: Double {
+        guard totalCount > 0 else { return 0 }
+        return min(1.0, max(0.0, Double(processedCount) / Double(totalCount)))
+    }
+
+    func reset() {
+        isAnalyzing = false
+        processedCount = 0
+        totalCount = 0
+        statusMessage = "Siap memindai"
+        errorMessage = nil
+    }
+}
+
 /// Main MVVM view model coordinating PhotoKit authorization, background scanning,
 /// multi-dimensional filtering, grouping, selection, and thumbnail caching.
 @MainActor
@@ -112,6 +135,7 @@ final class GalleryViewModel: ObservableObject {
     @Published private(set) var authorizationState: PhotoAuthorizationState
 
     let scanProgressState = ScanProgressState()
+    let similarProgressState = SimilarScanProgressState()
 
     var scanPhase: ScanPhase { scanProgressState.phase }
     var scanProgress: Double { scanProgressState.progress }
@@ -147,6 +171,17 @@ final class GalleryViewModel: ObservableObject {
     @Published private(set) var swipeReviewedIDsBySession: [String: Set<String>] = [:]
     @Published private(set) var swipeHistory: [SwipeDecision] = []
     @Published private(set) var swipeSessionFreedBytes: Int64 = 0
+
+    // MARK: - Similar & Blurry Photo Analysis State
+    @Published private(set) var similarAnalysisResult: SimilarAnalysisResult?
+    @Published var similaritySensitivity: SimilaritySensitivity = .strict {
+        didSet {
+            guard similaritySensitivity != oldValue else { return }
+            Haptics.selectionChanged()
+            reclusterSimilarGroupsFromExistingEdges()
+        }
+    }
+    @Published private(set) var customBestShotByGroupID: [String: String] = [:]
 
     @Published var selectedTab: AppTab = .summary
     @Published var displayMode: GalleryDisplayMode = .grid {
@@ -238,6 +273,37 @@ final class GalleryViewModel: ObservableObject {
         MediaSizeFormatter.string(fromByteCount: swipeSessionFreedBytes)
     }
 
+    var similarAndBlurryReclaimableBytes: Int64 {
+        guard let result = similarAnalysisResult else { return 0 }
+        let groupBytes = result.similarGroups.reduce(into: Int64(0)) { total, group in
+            total += group.reclaimableBytes(keeping: effectiveBestShotID(for: group))
+        }
+        return groupBytes + result.totalBlurryBytes
+    }
+
+    var formattedSimilarAndBlurryReclaimableSize: String {
+        MediaSizeFormatter.string(fromByteCount: similarAndBlurryReclaimableBytes)
+    }
+
+    var similarAndBlurryTotalCandidateCount: Int {
+        guard let result = similarAnalysisResult else { return 0 }
+        return result.duplicateItemCount + result.blurryItems.count
+    }
+
+    var duplicateSelectionPreviewStats: (count: Int, bytes: Int64) {
+        guard let result = similarAnalysisResult else { return (0, 0) }
+        var count = 0
+        var bytes: Int64 = 0
+        for group in result.similarGroups {
+            let keptID = effectiveBestShotID(for: group)
+            for item in group.items where item.id != keptID {
+                count += 1
+                bytes += item.fileSize
+            }
+        }
+        return (count, bytes)
+    }
+
     /// Returns the heaviest month different from the active session that still has unreviewed media.
     var nextHeaviestUnfinishedMonth: MonthStorageSummary? {
         let activeKey = activeSwipeSession.sessionStorageKey
@@ -278,6 +344,7 @@ final class GalleryViewModel: ObservableObject {
 
     private let photoService: PhotoLibraryServicing
     private let thumbnailLoader: ThumbnailLoading
+    private let similarAnalyzer: SimilarMediaAnalyzing
     private let userDefaults: UserDefaults
     private let swipeProgressStore: SwipeProgressStore
     private let taskStore = TaskStore()
@@ -292,10 +359,12 @@ final class GalleryViewModel: ObservableObject {
     init(
         photoService: PhotoLibraryServicing,
         thumbnailLoader: ThumbnailLoading,
+        similarAnalyzer: SimilarMediaAnalyzing = SimilarMediaService(),
         userDefaults: UserDefaults = .standard
     ) {
         self.photoService = photoService
         self.thumbnailLoader = thumbnailLoader
+        self.similarAnalyzer = similarAnalyzer
         self.userDefaults = userDefaults
         self.swipeProgressStore = SwipeProgressStore(userDefaults: userDefaults)
         self.authorizationState = photoService.currentAuthorizationState()
@@ -306,7 +375,8 @@ final class GalleryViewModel: ObservableObject {
     convenience init() {
         self.init(
             photoService: PhotoLibraryService(),
-            thumbnailLoader: PhotoThumbnailCache()
+            thumbnailLoader: PhotoThumbnailCache(),
+            similarAnalyzer: SimilarMediaService()
         )
     }
 
@@ -426,6 +496,7 @@ final class GalleryViewModel: ObservableObject {
                     self.recomputeFilteredState()
                 }
                 self.startScan(forceRestart: false, ignoreCache: false, isBackgroundSync: true)
+                self.loadCachedSimilarAnalysisIfAvailable()
             }
         }
     }
@@ -660,6 +731,128 @@ final class GalleryViewModel: ObservableObject {
         rebuildSwipeRemainingItems()
     }
 
+    // MARK: - Similar & Blurry Photo Detector Actions
+
+    func loadCachedSimilarAnalysisIfAvailable() {
+        guard !items.isEmpty, similarAnalysisResult == nil, !similarProgressState.isAnalyzing else { return }
+        let snapshotItems = items
+        let sensitivity = similaritySensitivity
+
+        Task { [weak self] in
+            guard let self = self else { return }
+            guard let cached = await self.similarAnalyzer.loadCachedAnalysis(
+                for: snapshotItems,
+                sensitivity: sensitivity
+            ) else {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            self.similarAnalysisResult = cached
+        }
+    }
+
+    func startSimilarAnalysis(ignoreCache: Bool = false) {
+        guard authorizationState.canAccessLibrary, !items.isEmpty else { return }
+        if !ignoreCache && similarProgressState.isAnalyzing { return }
+
+        taskStore.cancelSimilarTask()
+        similarProgressState.isAnalyzing = true
+        similarProgressState.processedCount = 0
+        similarProgressState.totalCount = SimilarClusteringEngine.eligibleSimilarityItems(from: items).count
+        similarProgressState.statusMessage = ignoreCache ? "Memindai ulang foto…" : "Memeriksa cache analisis…"
+        similarProgressState.errorMessage = nil
+
+        let snapshotItems = items
+        let sensitivity = similaritySensitivity
+
+        let task = Task { [weak self] in
+            guard let self = self else { return }
+            do {
+                for try await update in self.similarAnalyzer.analyzeLibrary(
+                    items: snapshotItems,
+                    sensitivity: sensitivity,
+                    ignoreCache: ignoreCache
+                ) {
+                    if Task.isCancelled { return }
+                    self.similarProgressState.processedCount = update.processedCount
+                    self.similarProgressState.totalCount = update.totalCount
+                    self.similarProgressState.statusMessage = update.statusMessage
+
+                    if let result = update.result {
+                        self.similarAnalysisResult = result
+                    }
+                    if update.isCompleted {
+                        self.similarProgressState.isAnalyzing = false
+                        Haptics.notifySuccess()
+                    }
+                }
+                self.similarProgressState.isAnalyzing = false
+            } catch is CancellationError {
+                self.similarProgressState.isAnalyzing = false
+            } catch {
+                self.similarProgressState.isAnalyzing = false
+                self.similarProgressState.errorMessage = error.localizedDescription
+            }
+        }
+        taskStore.setSimilarTask(task)
+    }
+
+    func cancelSimilarAnalysis() {
+        taskStore.cancelSimilarTask()
+        similarProgressState.isAnalyzing = false
+    }
+
+    func effectiveBestShotID(for group: SimilarPhotoGroup) -> String {
+        if let customID = customBestShotByGroupID[group.id],
+           group.items.contains(where: { $0.id == customID }) {
+            return customID
+        }
+        return group.bestItemID
+    }
+
+    func swapBestShot(_ chosenItem: MediaItem, in group: SimilarPhotoGroup) {
+        guard group.items.contains(where: { $0.id == chosenItem.id }) else { return }
+        let previousBestID = effectiveBestShotID(for: group)
+        guard previousBestID != chosenItem.id else { return }
+
+        Haptics.selectionChanged()
+        customBestShotByGroupID[group.id] = chosenItem.id
+
+        // If any duplicate in this group was already queued for deletion, swap safely so the new Best Shot stays safe.
+        let groupHasQueuedItems = group.items.contains { selectedItemIDs.contains($0.id) }
+        if groupHasQueuedItems {
+            _ = setSelection(false, for: chosenItem, emitHaptic: false)
+            if let oldBestItem = group.items.first(where: { $0.id == previousBestID }) {
+                _ = setSelection(true, for: oldBestItem, emitHaptic: false)
+            }
+        }
+    }
+
+    func selectAllNonBestDuplicates() {
+        guard let result = similarAnalysisResult, !result.similarGroups.isEmpty else { return }
+        Haptics.impact(.medium)
+
+        var nextSelection = selectedItemIDs
+        for group in result.similarGroups {
+            let keptID = effectiveBestShotID(for: group)
+            nextSelection.remove(keptID)
+            for item in group.items where item.id != keptID {
+                nextSelection.insert(item.id)
+            }
+        }
+        selectedItemIDs = nextSelection
+    }
+
+    func selectAllBlurryPhotos() {
+        guard let result = similarAnalysisResult, !result.blurryItems.isEmpty else { return }
+        Haptics.impact(.medium)
+        var nextSelection = selectedItemIDs
+        for item in result.blurryItems {
+            nextSelection.insert(item.id)
+        }
+        selectedItemIDs = nextSelection
+    }
+
     func setTimeGroupingMode(_ mode: TimeGroupingMode) {
         guard criteria.timeGroupingMode != mode else { return }
         Haptics.selectionChanged()
@@ -853,6 +1046,7 @@ final class GalleryViewModel: ObservableObject {
             recomputeSummaryAnalytics()
             recomputeFilteredState()
             recomputeSwipeDeck()
+            reconcileSimilarAnalysis(removing: deletedIDs)
             recordLifetimeFreedBytes(freedBytes)
             showFreedToast(bytes: freedBytes)
             Haptics.notifySuccess()
@@ -1021,6 +1215,7 @@ final class GalleryViewModel: ObservableObject {
             if !wasBackgroundSync {
                 Haptics.notifySuccess()
             }
+            loadCachedSimilarAnalysisIfAvailable()
             if hasPendingExternalChange {
                 hasPendingExternalChange = false
                 scheduleDebouncedExternalRescan()
@@ -1046,6 +1241,10 @@ final class GalleryViewModel: ObservableObject {
         swipeSessionItems = []
         swipeRemainingItems = []
         swipeSessionFreedBytes = 0
+        taskStore.cancelSimilarTask()
+        similarProgressState.reset()
+        similarAnalysisResult = nil
+        customBestShotByGroupID.removeAll()
         filteredTotalBytes = 0
         iCloudOnlyCount = 0
         selectedItemIDs.removeAll()
@@ -1105,6 +1304,47 @@ final class GalleryViewModel: ObservableObject {
     private func rebuildSwipeRemainingItems() {
         let reviewed = swipeReviewedIDsBySession[activeSwipeSession.sessionStorageKey] ?? []
         swipeRemainingItems = swipeSessionItems.filter { !reviewed.contains($0.id) }
+    }
+
+    private func reclusterSimilarGroupsFromExistingEdges() {
+        guard let current = similarAnalysisResult else { return }
+        let eligible = SimilarClusteringEngine.eligibleSimilarityItems(from: items)
+        let blurryIDs = Set(current.blurryItems.map(\.id))
+        let rebuilt = SimilarClusteringEngine.buildAnalysisResult(
+            eligibleItems: eligible,
+            edges: current.edges,
+            sharpnessScoresByID: current.sharpnessScoresByID,
+            blurryIDs: blurryIDs,
+            analyzedPhotoIDs: current.analyzedPhotoIDs,
+            sensitivity: similaritySensitivity
+        )
+        similarAnalysisResult = rebuilt
+    }
+
+    private func reconcileSimilarAnalysis(removing deletedIDs: Set<String>) {
+        guard let current = similarAnalysisResult else { return }
+        let remainingItems = items
+        let remainingEligible = SimilarClusteringEngine.eligibleSimilarityItems(from: remainingItems)
+        let filteredEdges = current.edges.filter {
+            !deletedIDs.contains($0.lhsID) && !deletedIDs.contains($0.rhsID)
+        }
+        let filteredSharpness = current.sharpnessScoresByID.filter { !deletedIDs.contains($0.key) }
+        let filteredBlurryIDs = Set(current.blurryItems.map(\.id)).subtracting(deletedIDs)
+
+        for groupID in customBestShotByGroupID.keys {
+            if let chosenID = customBestShotByGroupID[groupID], deletedIDs.contains(chosenID) {
+                customBestShotByGroupID.removeValue(forKey: groupID)
+            }
+        }
+
+        similarAnalysisResult = SimilarClusteringEngine.buildAnalysisResult(
+            eligibleItems: remainingEligible,
+            edges: filteredEdges,
+            sharpnessScoresByID: filteredSharpness,
+            blurryIDs: filteredBlurryIDs,
+            analyzedPhotoIDs: current.analyzedPhotoIDs.subtracting(deletedIDs),
+            sensitivity: similaritySensitivity
+        )
     }
 
     private func recordLifetimeFreedBytes(_ addedBytes: Int64) {
@@ -1227,6 +1467,7 @@ private final class TaskStore: @unchecked Sendable {
     private var observerTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var debouncedRescanTask: Task<Void, Never>?
+    private var similarTask: Task<Void, Never>?
 
     func setScanTask(_ task: Task<Void, Never>) {
         lock.lock()
@@ -1260,6 +1501,14 @@ private final class TaskStore: @unchecked Sendable {
         oldTask?.cancel()
     }
 
+    func setSimilarTask(_ task: Task<Void, Never>) {
+        lock.lock()
+        let oldTask = similarTask
+        similarTask = task
+        lock.unlock()
+        oldTask?.cancel()
+    }
+
     func cancelScan() {
         lock.lock()
         let task = scanTask
@@ -1284,20 +1533,31 @@ private final class TaskStore: @unchecked Sendable {
         task?.cancel()
     }
 
+    func cancelSimilarTask() {
+        lock.lock()
+        let task = similarTask
+        similarTask = nil
+        lock.unlock()
+        task?.cancel()
+    }
+
     func cancelAll() {
         lock.lock()
         let sTask = scanTask
         let oTask = observerTask
         let tTask = toastTask
         let rTask = debouncedRescanTask
+        let simTask = similarTask
         scanTask = nil
         observerTask = nil
         toastTask = nil
         debouncedRescanTask = nil
+        similarTask = nil
         lock.unlock()
         sTask?.cancel()
         oTask?.cancel()
         tTask?.cancel()
         rTask?.cancel()
+        simTask?.cancel()
     }
 }
