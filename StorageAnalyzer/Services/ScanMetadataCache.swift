@@ -99,16 +99,18 @@ final class ScanMetadataCache {
     }
 
     func loadOrderedRecords() -> [CachedMediaRecord] {
-        guard let cacheURL = cacheURL,
-              let data = try? Data(contentsOf: cacheURL) else {
-            return []
+        ioQueue.sync {
+            guard let cacheURL = cacheURL,
+                  let data = try? Data(contentsOf: cacheURL) else {
+                return []
+            }
+            let decoder = PropertyListDecoder()
+            guard let snapshot = try? decoder.decode(CachedLibrarySnapshot.self, from: data),
+                  snapshot.version == Self.currentVersion else {
+                return []
+            }
+            return snapshot.records
         }
-        let decoder = PropertyListDecoder()
-        guard let snapshot = try? decoder.decode(CachedLibrarySnapshot.self, from: data),
-              snapshot.version == Self.currentVersion else {
-            return []
-        }
-        return snapshot.records
     }
 
     func loadDictionary() -> [String: CachedMediaRecord] {

@@ -430,12 +430,15 @@ final class GalleryViewModelTests: XCTestCase {
         )
 
         cache.saveOrderedRecords([record1, record2])
-        Thread.sleep(forTimeInterval: 0.15)
 
         let loaded = cache.loadOrderedRecords()
         XCTAssertEqual(loaded, [record1, record2])
+        guard let firstLoaded = loaded.first else {
+            XCTFail("Expected first cached record after save")
+            return
+        }
 
-        let hydratedItem = loaded[0].toMediaItem()
+        let hydratedItem = firstLoaded.toMediaItem()
         XCTAssertEqual(hydratedItem.id, "asset-1")
         XCTAssertEqual(hydratedItem.kind, .livePhoto)
         XCTAssertEqual(hydratedItem.fileSize, 6_400_000)
@@ -443,7 +446,6 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertTrue(hydratedItem.isFavorite)
 
         cache.removeRecords(for: ["asset-1"])
-        Thread.sleep(forTimeInterval: 0.15)
 
         let remaining = cache.loadOrderedRecords()
         XCTAssertEqual(remaining.map(\.id), ["asset-2"])
