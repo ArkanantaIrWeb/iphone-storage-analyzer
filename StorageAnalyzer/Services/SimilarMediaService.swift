@@ -269,9 +269,8 @@ final class SimilarMediaService: SimilarMediaAnalyzing {
                     }
 
                     autoreleasepool {
-                        guard let asset = assetLookup[item.id] else {
-                            // Clear remaining references cleanly so partner observations don't leak.
-                            if let neighbors = adjacency[item.id] {
+                        func releaseUnprocessedNeighbors(for itemID: String) {
+                            if let neighbors = adjacency[itemID] {
                                 for neighborID in neighbors {
                                     if featurePrintsByID[neighborID] != nil,
                                        let rem = remainingDegree[neighborID] {
@@ -283,7 +282,12 @@ final class SimilarMediaService: SimilarMediaAnalyzing {
                                     }
                                 }
                             }
-                            remainingDegree[item.id] = 0
+                            remainingDegree[itemID] = 0
+                        }
+
+                        guard let asset = assetLookup[item.id] else {
+                            // Clear remaining references cleanly so partner observations don't leak.
+                            releaseUnprocessedNeighbors(for: item.id)
                             return
                         }
 
@@ -298,7 +302,7 @@ final class SimilarMediaService: SimilarMediaAnalyzing {
                         }
 
                         guard let cgImage = decodedCGImage else {
-                            remainingDegree[item.id] = 0
+                            releaseUnprocessedNeighbors(for: item.id)
                             return
                         }
 
@@ -353,9 +357,11 @@ final class SimilarMediaService: SimilarMediaAnalyzing {
                                     if (remainingDegree[item.id] ?? 0) <= 0 {
                                         featurePrintsByID.removeValue(forKey: item.id)
                                     }
+                                } else {
+                                    releaseUnprocessedNeighbors(for: item.id)
                                 }
                             } catch {
-                                remainingDegree[item.id] = 0
+                                releaseUnprocessedNeighbors(for: item.id)
                             }
                         }
                     }

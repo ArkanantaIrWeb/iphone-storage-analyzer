@@ -454,8 +454,8 @@ final class VideoCompressionService: VideoCompressionServicing {
         let selector = NSSelectorFromString("fileSize")
         for resource in resources {
             if resource.responds(to: selector),
-               let size = resource.value(forKey: "fileSize") as? Int64 {
-                total += size
+               let number = resource.value(forKey: "fileSize") as? NSNumber {
+                total += max(0, number.int64Value)
             }
         }
         return total

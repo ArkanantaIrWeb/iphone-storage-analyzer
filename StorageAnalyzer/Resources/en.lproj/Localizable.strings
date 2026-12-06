@@ -297,6 +297,7 @@
 "preview.loading_video" = "Preparing Video…";
 "preview.loading_live" = "Loading Live Photo…";
 "preview.loading_photo" = "Loading Full Resolution…";
+"preview.load_failed" = "Could not load media from Photo Library or iCloud.";
 "preview.loading_filename" = "Loading filename…";
 "preview.select_delete" = "Select to Delete";
 "preview.selected_delete" = "Selected to Delete";

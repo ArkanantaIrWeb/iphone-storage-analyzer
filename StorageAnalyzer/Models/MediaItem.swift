@@ -222,8 +222,9 @@ struct LibraryScanSnapshot {
     }
 }
 
-/// Shared byte count formatter configured for iOS storage presentation.
+/// Shared thread-safe byte count formatter configured for iOS storage presentation.
 enum MediaSizeFormatter {
+    private static let lock = NSLock()
     private static let formatter: ByteCountFormatter = {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
@@ -232,23 +233,32 @@ enum MediaSizeFormatter {
         return formatter
     }()
 
-    private static let decimalFormatter: NumberFormatter = {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.locale = .current
-        return formatter
-    }()
+    private static var decimalFormattersByLocale: [String: NumberFormatter] = [:]
 
     static func string(fromByteCount bytes: Int64) -> String {
-        formatter.string(fromByteCount: max(0, bytes))
+        let clamped = max(0, bytes)
+        lock.lock()
+        let result = formatter.string(fromByteCount: clamped)
+        lock.unlock()
+        return result
     }
 
     static func exactBytesString(fromByteCount bytes: Int64) -> String {
         let clamped = max(0, bytes)
-        let activeFormatter = NumberFormatter()
-        activeFormatter.numberStyle = .decimal
-        activeFormatter.locale = L10n.effectiveLocale
+        let locale = L10n.effectiveLocale
+        lock.lock()
+        let activeFormatter: NumberFormatter
+        if let cached = decimalFormattersByLocale[locale.identifier] {
+            activeFormatter = cached
+        } else {
+            let created = NumberFormatter()
+            created.numberStyle = .decimal
+            created.locale = locale
+            decimalFormattersByLocale[locale.identifier] = created
+            activeFormatter = created
+        }
         let formatted = activeFormatter.string(from: NSNumber(value: clamped)) ?? "\(clamped)"
+        lock.unlock()
         return L10n.format("size.exact_bytes", formatted)
     }
 }

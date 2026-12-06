@@ -297,6 +297,7 @@
 "preview.loading_video" = "Menyiapkan Video…";
 "preview.loading_live" = "Memuat Live Photo…";
 "preview.loading_photo" = "Memuat Resolusi Penuh…";
+"preview.load_failed" = "Gagal memuat media dari Galeri atau iCloud.";
 "preview.loading_filename" = "Memuat nama file…";
 "preview.select_delete" = "Pilih untuk Dihapus";
 "preview.selected_delete" = "Dipilih untuk Dihapus";

@@ -21,6 +21,7 @@ protocol PhotoLibraryServicing: AnyObject {
     func requestAuthorization() async -> PhotoAuthorizationState
     func loadCachedItems() async -> [MediaItem]
     func resolveAsset(for localIdentifier: String) -> PHAsset?
+    func resolveAssets(for localIdentifiers: [String]) -> [String: PHAsset]
     func scanLibrary(ignoreCache: Bool) -> AsyncThrowingStream<LibraryScanSnapshot, Error>
     func observeLibraryChanges() -> AsyncStream<Void>
     func deleteAssets(_ assets: [PHAsset]) async throws
@@ -31,6 +32,17 @@ protocol PhotoLibraryServicing: AnyObject {
 extension PhotoLibraryServicing {
     func scanLibrary() -> AsyncThrowingStream<LibraryScanSnapshot, Error> {
         scanLibrary(ignoreCache: false)
+    }
+
+    func resolveAssets(for localIdentifiers: [String]) -> [String: PHAsset] {
+        var resolved: [String: PHAsset] = [:]
+        resolved.reserveCapacity(localIdentifiers.count)
+        for id in localIdentifiers {
+            if let asset = resolveAsset(for: id) {
+                resolved[id] = asset
+            }
+        }
+        return resolved
     }
 }
 
@@ -47,6 +59,7 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
     private let lock = NSLock()
     private var isObserverRegistered = false
     private var lastFetchResult: PHFetchResult<PHAsset>?
+    private var resolvedAssetCache: [String: PHAsset] = [:]
 
     init(photoLibrary: PHPhotoLibrary = .shared()) {
         self.photoLibrary = photoLibrary
@@ -130,10 +143,18 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
         }
 
         metadataCache.removeRecords(for: deletedIDs)
+        lock.lock()
+        for id in deletedIDs {
+            resolvedAssetCache.removeValue(forKey: id)
+        }
+        lock.unlock()
     }
 
     func clearCache() {
         metadataCache.clear()
+        lock.lock()
+        resolvedAssetCache.removeAll()
+        lock.unlock()
     }
 
     func loadCachedItems() async -> [MediaItem] {
@@ -150,7 +171,62 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
 
     func resolveAsset(for localIdentifier: String) -> PHAsset? {
         guard currentAuthorizationState().canAccessLibrary else { return nil }
-        return PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil).firstObject
+        lock.lock()
+        if let cached = resolvedAssetCache[localIdentifier] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
+        guard let fetched = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil).firstObject else {
+            return nil
+        }
+        lock.lock()
+        if resolvedAssetCache.count > 12_000 {
+            resolvedAssetCache.removeAll(keepingCapacity: true)
+        }
+        resolvedAssetCache[localIdentifier] = fetched
+        lock.unlock()
+        return fetched
+    }
+
+    func resolveAssets(for localIdentifiers: [String]) -> [String: PHAsset] {
+        guard !localIdentifiers.isEmpty, currentAuthorizationState().canAccessLibrary else { return [:] }
+        var result: [String: PHAsset] = [:]
+        result.reserveCapacity(localIdentifiers.count)
+        var missingIDs: [String] = []
+
+        lock.lock()
+        for id in localIdentifiers {
+            if let cached = resolvedAssetCache[id] {
+                result[id] = cached
+            } else {
+                missingIDs.append(id)
+            }
+        }
+        lock.unlock()
+
+        if !missingIDs.isEmpty {
+            let fetched = PHAsset.fetchAssets(withLocalIdentifiers: missingIDs, options: nil)
+            var newlyFetched: [String: PHAsset] = [:]
+            newlyFetched.reserveCapacity(fetched.count)
+            fetched.enumerateObjects { asset, _, _ in
+                result[asset.localIdentifier] = asset
+                newlyFetched[asset.localIdentifier] = asset
+            }
+            if !newlyFetched.isEmpty {
+                lock.lock()
+                if resolvedAssetCache.count > 12_000 {
+                    resolvedAssetCache.removeAll(keepingCapacity: true)
+                }
+                for (id, asset) in newlyFetched {
+                    resolvedAssetCache[id] = asset
+                }
+                lock.unlock()
+            }
+        }
+
+        return result
     }
 
     func scanLibrary(ignoreCache: Bool = false) -> AsyncThrowingStream<LibraryScanSnapshot, Error> {

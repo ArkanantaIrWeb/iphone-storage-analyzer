@@ -165,7 +165,12 @@ final class GalleryViewModel: ObservableObject {
     var totalScannedBytes: Int64 { scanProgressState.scannedBytes }
     var localScannedBytes: Int64 { scanProgressState.localBytes }
 
-    @Published private(set) var items: [MediaItem] = []
+    @Published private(set) var items: [MediaItem] = [] {
+        didSet {
+            rebuildItemIndex()
+            recomputeSelectedTotalBytes()
+        }
+    }
     @Published private(set) var filteredItems: [MediaItem] = []
     @Published private(set) var sections: [MediaSection] = []
     @Published private(set) var storageSegments: [StorageSegment] = []
@@ -173,6 +178,9 @@ final class GalleryViewModel: ObservableObject {
     @Published private(set) var topHeaviestMonths: [MonthStorageSummary] = []
     @Published private(set) var allMonthsBySize: [MonthStorageSummary] = []
     @Published private(set) var quickCleanupStats: QuickCleanupStats = .empty
+    @Published private(set) var compressibleVideos: [MediaItem] = []
+    @Published private(set) var nextHeaviestUnfinishedMonth: MonthStorageSummary?
+    @Published private(set) var selectedTotalBytes: Int64 = 0
     @Published private(set) var filteredTotalBytes: Int64 = 0
     @Published private(set) var iCloudOnlyCount: Int = 0
     @Published private(set) var lifetimeFreedBytes: Int64
@@ -239,7 +247,12 @@ final class GalleryViewModel: ObservableObject {
         }
     }
     @Published var isSelectionMode: Bool = false
-    @Published var selectedItemIDs: Set<String> = []
+    @Published var selectedItemIDs: Set<String> = [] {
+        didSet {
+            guard selectedItemIDs != oldValue else { return }
+            recomputeSelectedTotalBytes()
+        }
+    }
     @Published var isDeletingSelection: Bool = false
     @Published var deletionErrorMessage: String?
     @Published private(set) var freedToastMessage: String?
@@ -269,16 +282,6 @@ final class GalleryViewModel: ObservableObject {
 
     var selectedCount: Int {
         selectedItemIDs.count
-    }
-
-    /// Computes combined bytes across all selected items regardless of active filters.
-    var selectedTotalBytes: Int64 {
-        guard !selectedItemIDs.isEmpty else { return 0 }
-        return items.reduce(into: Int64(0)) { total, item in
-            if selectedItemIDs.contains(item.id) {
-                total += item.fileSize
-            }
-        }
     }
 
     var formattedSelectedSize: String {
@@ -343,40 +346,11 @@ final class GalleryViewModel: ObservableObject {
         return (count, bytes)
     }
 
-    /// Oversized videos (> 30 MB) eligible for space-saving HEVC compression, sorted largest first.
-    var compressibleVideos: [MediaItem] {
-        let threshold = QuickCleanupStats.compressibleVideoThresholdBytes
-        return items
-            .filter { ($0.kind == .video || $0.kind == .screenRecording) && $0.fileSize > threshold }
-            .sorted { lhs, rhs in
-                if lhs.fileSize != rhs.fileSize {
-                    return lhs.fileSize > rhs.fileSize
-                }
-                return (lhs.creationDate ?? .distantPast) > (rhs.creationDate ?? .distantPast)
-            }
-    }
-
-    /// Returns the heaviest month different from the active session that still has unreviewed media.
-    var nextHeaviestUnfinishedMonth: MonthStorageSummary? {
-        let activeKey = activeSwipeSession.sessionStorageKey
-        return allMonthsBySize.first { month in
-            guard month.id != activeKey else { return false }
-            let reviewed = swipeReviewedIDsBySession[month.id] ?? []
-            return items.contains { item in
-                guard !reviewed.contains(item.id),
-                      let date = item.creationDate else {
-                    return false
-                }
-                return date >= month.startDate && date <= month.endDate
-            }
-        }
-    }
-
     /// All currently selected items across filters, sorted largest first for review.
     var selectedItemsSortedBySize: [MediaItem] {
         guard !selectedItemIDs.isEmpty else { return [] }
-        return items
-            .filter { selectedItemIDs.contains($0.id) }
+        return selectedItemIDs
+            .compactMap { itemByID[$0] }
             .sorted { lhs, rhs in
                 if lhs.fileSize != rhs.fileSize {
                     return lhs.fileSize > rhs.fileSize
@@ -406,9 +380,13 @@ final class GalleryViewModel: ObservableObject {
     private var hasPendingExternalChange = false
     private var filterGeneration: UInt64 = 0
     private var swipeGeneration: UInt64 = 0
+    private var summaryGeneration: UInt64 = 0
+    private var scanGuardGeneration: UInt64 = 0
+    private var compressionGuardGeneration: UInt64 = 0
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var compressionBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var isHydratingCache = false
+    private var itemByID: [String: MediaItem] = [:]
 
     init(
         photoService: PhotoLibraryServicing,
@@ -516,9 +494,16 @@ final class GalleryViewModel: ObservableObject {
                 let allSegments = FilterCriteria.storageSegments(from: cachedItems)
                 let allMonths = FilterCriteria.allMonthsBySize(from: cachedItems)
                 let cleanup = FilterCriteria.quickCleanupStats(from: cachedItems)
+                let compVideos = Self.computeCompressibleVideos(from: cachedItems)
                 let swipeItems = activeSwipe.matchingItems(from: cachedItems)
                 let reviewed = reviewedMap[activeSwipe.sessionStorageKey] ?? []
                 let swipeRemaining = swipeItems.filter { !reviewed.contains($0.id) }
+                let nextMonth = Self.computeNextHeaviestUnfinishedMonth(
+                    activeSession: activeSwipe,
+                    allMonths: allMonths,
+                    reviewedBySession: reviewedMap,
+                    items: cachedItems
+                )
                 return (
                     filtered,
                     filteredBytes,
@@ -527,8 +512,10 @@ final class GalleryViewModel: ObservableObject {
                     allSegments,
                     allMonths,
                     cleanup,
+                    compVideos,
                     swipeItems,
-                    swipeRemaining
+                    swipeRemaining,
+                    nextMonth
                 )
             }.value
 
@@ -542,9 +529,11 @@ final class GalleryViewModel: ObservableObject {
                 self.allMonthsBySize = prepared.5
                 self.topHeaviestMonths = Array(prepared.5.prefix(3))
                 self.quickCleanupStats = prepared.6
+                self.compressibleVideos = prepared.7
                 if self.activeSwipeSession == activeSwipe {
-                    self.swipeSessionItems = prepared.7
-                    self.swipeRemainingItems = prepared.8
+                    self.swipeSessionItems = prepared.8
+                    self.swipeRemainingItems = prepared.9
+                    self.nextHeaviestUnfinishedMonth = prepared.10
                 } else {
                     self.recomputeSwipeDeck()
                 }
@@ -599,26 +588,24 @@ final class GalleryViewModel: ObservableObject {
             scanProgressState.statusMessage = L10n.tr("scan.checking")
         }
 
-        if !runAsBackgroundDelta {
-            beginScanLifecycleGuards()
-        }
+        let scanGen: UInt64? = runAsBackgroundDelta ? nil : beginScanLifecycleGuards()
 
         let task = Task { [weak self] in
             guard let self = self else { return }
             do {
                 for try await snapshot in self.photoService.scanLibrary(ignoreCache: ignoreCache) {
                     if Task.isCancelled {
-                        self.endScanLifecycleGuards()
+                        self.endScanLifecycleGuards(forGeneration: scanGen)
                         return
                     }
                     self.applySnapshot(snapshot)
                 }
-                self.endScanLifecycleGuards()
+                self.endScanLifecycleGuards(forGeneration: scanGen)
             } catch is CancellationError {
-                self.endScanLifecycleGuards()
+                self.endScanLifecycleGuards(forGeneration: scanGen)
                 return
             } catch {
-                self.endScanLifecycleGuards()
+                self.endScanLifecycleGuards(forGeneration: scanGen)
                 if !Task.isCancelled {
                     self.scanProgressState.isBackgroundDeltaSync = false
                     self.scanProgressState.phase = .failed(error.localizedDescription)
@@ -630,7 +617,7 @@ final class GalleryViewModel: ObservableObject {
 
     func cancelScan() {
         taskStore.cancelScan()
-        endScanLifecycleGuards()
+        endScanLifecycleGuards(forGeneration: nil)
         scanProgressState.isBackgroundDeltaSync = false
         if scanProgressState.phase.isScanning {
             scanProgressState.phase = items.isEmpty ? .idle : .completed
@@ -735,6 +722,9 @@ final class GalleryViewModel: ObservableObject {
         swipeReviewedIDsBySession[sessionKey] = reviewed
 
         swipeRemainingItems.removeAll { $0.id == item.id }
+        if swipeRemainingItems.isEmpty {
+            recomputeNextHeaviestUnfinishedMonth()
+        }
         swipeHistory.append(
             SwipeDecision(
                 sessionKey: sessionKey,
@@ -758,7 +748,7 @@ final class GalleryViewModel: ObservableObject {
             }
         }
 
-        if last.markedForDeletion, let item = items.first(where: { $0.id == last.itemID }) {
+        if last.markedForDeletion, let item = itemByID[last.itemID] {
             _ = setSelection(false, for: item, emitHaptic: false)
         }
 
@@ -780,6 +770,7 @@ final class GalleryViewModel: ObservableObject {
         }
 
         rebuildSwipeRemainingItems()
+        recomputeNextHeaviestUnfinishedMonth()
     }
 
     func resetActiveSwipeSession() {
@@ -790,6 +781,7 @@ final class GalleryViewModel: ObservableObject {
         swipeHistory.removeAll { $0.sessionKey == sessionKey }
         swipeSessionFreedBytes = 0
         rebuildSwipeRemainingItems()
+        recomputeNextHeaviestUnfinishedMonth()
     }
 
     // MARK: - Similar & Blurry Photo Detector Actions
@@ -928,13 +920,13 @@ final class GalleryViewModel: ObservableObject {
         compressionState.statusMessage = L10n.tr("compress.preparing")
 
         let asset = resolveAsset(for: item)
-        beginCompressionLifecycleGuards()
+        let guardGen = beginCompressionLifecycleGuards()
 
         let task = Task { [weak self] in
             guard let self = self else { return }
             defer {
                 Task { @MainActor in
-                    self.endCompressionLifecycleGuards()
+                    self.endCompressionLifecycleGuards(forGeneration: guardGen)
                 }
             }
             do {
@@ -979,14 +971,14 @@ final class GalleryViewModel: ObservableObject {
 
     func cancelVideoCompression() {
         taskStore.cancelCompressionTask()
-        endCompressionLifecycleGuards()
+        endCompressionLifecycleGuards(forGeneration: nil)
         suppressNextObserverRescan = false
         compressionState.isCompressing = false
     }
 
     func resetVideoCompressionState() {
         taskStore.cancelCompressionTask()
-        endCompressionLifecycleGuards()
+        endCompressionLifecycleGuards(forGeneration: nil)
         compressionState.reset()
     }
 
@@ -995,7 +987,7 @@ final class GalleryViewModel: ObservableObject {
     @discardableResult
     func deleteOriginalVideoAfterCompression(_ result: VideoCompressionResult) async -> Bool {
         let originalID = result.originalItem.id
-        let originalAsset = items.first(where: { $0.id == originalID }).flatMap { resolveAsset(for: $0) }
+        let originalAsset = itemByID[originalID].flatMap { resolveAsset(for: $0) }
             ?? resolveAsset(for: result.originalItem)
 
         compressionState.isDeletingOriginal = true
@@ -1121,7 +1113,7 @@ final class GalleryViewModel: ObservableObject {
     }
 
     func enterSelectionMode(selecting item: MediaItem) {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Haptics.impact(.medium)
         if !isSelectionMode {
             isSelectionMode = true
         }
@@ -1155,6 +1147,28 @@ final class GalleryViewModel: ObservableObject {
             }
             return true
         }
+    }
+
+    /// Updates a batch of items with a single `@Published` emission during drag-to-select.
+    @discardableResult
+    func setSelection(_ selected: Bool, for batch: [MediaItem], emitHaptic: Bool = false) -> Bool {
+        guard !batch.isEmpty else { return false }
+        var next = selectedItemIDs
+        if selected {
+            for item in batch {
+                next.insert(item.id)
+            }
+        } else {
+            for item in batch {
+                next.remove(item.id)
+            }
+        }
+        guard next != selectedItemIDs else { return false }
+        selectedItemIDs = next
+        if emitHaptic {
+            Haptics.selectionChanged()
+        }
+        return true
     }
 
     func isSelected(_ item: MediaItem) -> Bool {
@@ -1245,7 +1259,31 @@ final class GalleryViewModel: ObservableObject {
     // MARK: - Thumbnail Helpers
 
     private func resolveAsset(for item: MediaItem) -> PHAsset? {
-        item.asset ?? photoService.resolveAsset(for: item.id)
+        item.asset ?? itemByID[item.id]?.asset ?? photoService.resolveAsset(for: item.id)
+    }
+
+    private func resolveAssets(for items: [MediaItem]) -> [PHAsset] {
+        guard !items.isEmpty else { return [] }
+        var byID: [String: PHAsset] = [:]
+        byID.reserveCapacity(items.count)
+        var missingIDs: [String] = []
+
+        for item in items {
+            if let direct = item.asset ?? itemByID[item.id]?.asset {
+                byID[item.id] = direct
+            } else {
+                missingIDs.append(item.id)
+            }
+        }
+
+        if !missingIDs.isEmpty {
+            let fetched = photoService.resolveAssets(for: missingIDs)
+            for (id, asset) in fetched {
+                byID[id] = asset
+            }
+        }
+
+        return items.compactMap { byID[$0.id] }
     }
 
     @discardableResult
@@ -1270,17 +1308,17 @@ final class GalleryViewModel: ObservableObject {
     }
 
     func updateThumbnailPreheatWindow(for items: [MediaItem], targetSize: CGSize) {
-        let assets = items.compactMap { resolveAsset(for: $0) }
+        let assets = resolveAssets(for: items)
         thumbnailLoader.updatePreheatWindow(assets: assets, targetSize: targetSize)
     }
 
     func preheatThumbnails(for items: [MediaItem], targetSize: CGSize) {
-        let assets = items.compactMap { resolveAsset(for: $0) }
+        let assets = resolveAssets(for: items)
         thumbnailLoader.startCaching(assets: assets, targetSize: targetSize)
     }
 
     func stopPreheatingThumbnails(for items: [MediaItem], targetSize: CGSize) {
-        let assets = items.compactMap { resolveAsset(for: $0) }
+        let assets = resolveAssets(for: items)
         thumbnailLoader.stopCaching(assets: assets, targetSize: targetSize)
     }
 
@@ -1393,19 +1431,22 @@ final class GalleryViewModel: ObservableObject {
         }
 
         if snapshot.includesItemList || snapshot.isCompleted {
+            let listValuesChanged = (items != snapshot.items) || (filteredItems.isEmpty && !snapshot.items.isEmpty)
             items = snapshot.items
             iCloudOnlyCount = snapshot.items.reduce(into: 0) { count, item in
                 if !item.isLocallyAvailable { count += 1 }
             }
-            recomputeSummaryAnalytics()
-            recomputeFilteredState()
-            recomputeSwipeDeck()
+            if listValuesChanged {
+                recomputeSummaryAnalytics()
+                recomputeFilteredState()
+                recomputeSwipeDeck()
+            }
         }
 
         if snapshot.isCompleted {
             scanProgressState.phase = .completed
             scanProgressState.isBackgroundDeltaSync = false
-            endScanLifecycleGuards()
+            endScanLifecycleGuards(forGeneration: nil)
             if !selectedItemIDs.isEmpty {
                 let allItemIDs = Set(snapshot.items.map(\.id))
                 selectedItemIDs.formIntersection(allItemIDs)
@@ -1433,7 +1474,7 @@ final class GalleryViewModel: ObservableObject {
         hasPendingExternalChange = false
         taskStore.cancelDebouncedRescan()
         taskStore.cancelScan()
-        endScanLifecycleGuards()
+        endScanLifecycleGuards(forGeneration: nil)
         thumbnailLoader.stopAllCaching()
         scanProgressState.reset()
         items = []
@@ -1444,6 +1485,8 @@ final class GalleryViewModel: ObservableObject {
         topHeaviestMonths = []
         allMonthsBySize = []
         quickCleanupStats = .empty
+        compressibleVideos = []
+        nextHeaviestUnfinishedMonth = nil
         swipeSessionItems = []
         swipeRemainingItems = []
         swipeSessionFreedBytes = 0
@@ -1461,13 +1504,25 @@ final class GalleryViewModel: ObservableObject {
     }
 
     private func recomputeSummaryAnalytics() {
+        summaryGeneration &+= 1
+        let generation = summaryGeneration
         let snapshotItems = items
+        let activeSwipe = activeSwipeSession
+        let reviewedMap = swipeReviewedIDsBySession
+
         if snapshotItems.count <= 1200 {
             librarySegments = FilterCriteria.storageSegments(from: snapshotItems)
             let months = FilterCriteria.allMonthsBySize(from: snapshotItems)
             allMonthsBySize = months
             topHeaviestMonths = Array(months.prefix(3))
             quickCleanupStats = FilterCriteria.quickCleanupStats(from: snapshotItems)
+            compressibleVideos = Self.computeCompressibleVideos(from: snapshotItems)
+            nextHeaviestUnfinishedMonth = Self.computeNextHeaviestUnfinishedMonth(
+                activeSession: activeSwipe,
+                allMonths: months,
+                reviewedBySession: reviewedMap,
+                items: snapshotItems
+            )
             return
         }
 
@@ -1475,12 +1530,21 @@ final class GalleryViewModel: ObservableObject {
             let segments = FilterCriteria.storageSegments(from: snapshotItems)
             let months = FilterCriteria.allMonthsBySize(from: snapshotItems)
             let stats = FilterCriteria.quickCleanupStats(from: snapshotItems)
+            let compVideos = Self.computeCompressibleVideos(from: snapshotItems)
+            let nextMonth = Self.computeNextHeaviestUnfinishedMonth(
+                activeSession: activeSwipe,
+                allMonths: months,
+                reviewedBySession: reviewedMap,
+                items: snapshotItems
+            )
             await MainActor.run {
-                guard let self = self, self.items.count == snapshotItems.count else { return }
+                guard let self = self, self.summaryGeneration == generation else { return }
                 self.librarySegments = segments
                 self.allMonthsBySize = months
                 self.topHeaviestMonths = Array(months.prefix(3))
                 self.quickCleanupStats = stats
+                self.compressibleVideos = compVideos
+                self.nextHeaviestUnfinishedMonth = nextMonth
             }
         }
     }
@@ -1490,22 +1554,37 @@ final class GalleryViewModel: ObservableObject {
         let generation = swipeGeneration
         let snapshotItems = items
         let session = activeSwipeSession
-        let reviewed = swipeReviewedIDsBySession[session.sessionStorageKey] ?? []
+        let reviewedMap = swipeReviewedIDsBySession
+        let reviewed = reviewedMap[session.sessionStorageKey] ?? []
+        let months = allMonthsBySize
 
         if snapshotItems.count <= 1200 {
             let matching = session.matchingItems(from: snapshotItems)
             swipeSessionItems = matching
             swipeRemainingItems = matching.filter { !reviewed.contains($0.id) }
+            nextHeaviestUnfinishedMonth = Self.computeNextHeaviestUnfinishedMonth(
+                activeSession: session,
+                allMonths: months,
+                reviewedBySession: reviewedMap,
+                items: snapshotItems
+            )
             return
         }
 
         Task.detached(priority: .userInitiated) { [weak self] in
             let matching = session.matchingItems(from: snapshotItems)
             let remaining = matching.filter { !reviewed.contains($0.id) }
+            let nextMonth = Self.computeNextHeaviestUnfinishedMonth(
+                activeSession: session,
+                allMonths: months,
+                reviewedBySession: reviewedMap,
+                items: snapshotItems
+            )
             await MainActor.run {
                 guard let self = self, self.swipeGeneration == generation else { return }
                 self.swipeSessionItems = matching
                 self.swipeRemainingItems = remaining
+                self.nextHeaviestUnfinishedMonth = nextMonth
             }
         }
     }
@@ -1513,6 +1592,74 @@ final class GalleryViewModel: ObservableObject {
     private func rebuildSwipeRemainingItems() {
         let reviewed = swipeReviewedIDsBySession[activeSwipeSession.sessionStorageKey] ?? []
         swipeRemainingItems = swipeSessionItems.filter { !reviewed.contains($0.id) }
+    }
+
+    private func rebuildItemIndex() {
+        var map: [String: MediaItem] = [:]
+        map.reserveCapacity(items.count)
+        for item in items {
+            map[item.id] = item
+        }
+        itemByID = map
+    }
+
+    private func recomputeSelectedTotalBytes() {
+        guard !selectedItemIDs.isEmpty else {
+            if selectedTotalBytes != 0 {
+                selectedTotalBytes = 0
+            }
+            return
+        }
+        var total: Int64 = 0
+        for id in selectedItemIDs {
+            if let item = itemByID[id] {
+                total += item.fileSize
+            }
+        }
+        if selectedTotalBytes != total {
+            selectedTotalBytes = total
+        }
+    }
+
+    private func recomputeNextHeaviestUnfinishedMonth() {
+        nextHeaviestUnfinishedMonth = Self.computeNextHeaviestUnfinishedMonth(
+            activeSession: activeSwipeSession,
+            allMonths: allMonthsBySize,
+            reviewedBySession: swipeReviewedIDsBySession,
+            items: items
+        )
+    }
+
+    private nonisolated static func computeCompressibleVideos(from items: [MediaItem]) -> [MediaItem] {
+        let threshold = QuickCleanupStats.compressibleVideoThresholdBytes
+        return items
+            .filter { ($0.kind == .video || $0.kind == .screenRecording) && $0.fileSize > threshold }
+            .sorted { lhs, rhs in
+                if lhs.fileSize != rhs.fileSize {
+                    return lhs.fileSize > rhs.fileSize
+                }
+                return (lhs.creationDate ?? .distantPast) > (rhs.creationDate ?? .distantPast)
+            }
+    }
+
+    private nonisolated static func computeNextHeaviestUnfinishedMonth(
+        activeSession: SwipeSessionFilter,
+        allMonths: [MonthStorageSummary],
+        reviewedBySession: [String: Set<String>],
+        items: [MediaItem]
+    ) -> MonthStorageSummary? {
+        let activeKey = activeSession.sessionStorageKey
+        return allMonths.first { month in
+            guard month.id != activeKey else { return false }
+            let reviewed = reviewedBySession[month.id] ?? []
+            return items.contains { item in
+                guard !reviewed.contains(item.id),
+                      let date = item.creationDate else {
+                    return false
+                }
+                return date >= month.startDate && date <= month.endDate
+            }
+        }
     }
 
     private func reclusterSimilarGroupsFromExistingEdges() {
@@ -1582,18 +1729,25 @@ final class GalleryViewModel: ObservableObject {
         iCloudOnlyCount = remoteCount
     }
 
-    private func beginScanLifecycleGuards() {
+    @discardableResult
+    private func beginScanLifecycleGuards() -> UInt64 {
+        scanGuardGeneration &+= 1
+        let generation = scanGuardGeneration
         UIApplication.shared.isIdleTimerDisabled = true
         if backgroundTaskID == .invalid {
             backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "PhotoLibraryScan") { [weak self] in
                 Task { @MainActor in
-                    self?.endScanLifecycleGuards()
+                    self?.endScanLifecycleGuards(forGeneration: generation)
                 }
             }
         }
+        return generation
     }
 
-    private func endScanLifecycleGuards() {
+    private func endScanLifecycleGuards(forGeneration generation: UInt64?) {
+        if let generation = generation, generation != scanGuardGeneration {
+            return
+        }
         UIApplication.shared.isIdleTimerDisabled = (compressionBackgroundTaskID != .invalid)
         if backgroundTaskID != .invalid {
             let taskID = backgroundTaskID
@@ -1602,18 +1756,25 @@ final class GalleryViewModel: ObservableObject {
         }
     }
 
-    private func beginCompressionLifecycleGuards() {
+    @discardableResult
+    private func beginCompressionLifecycleGuards() -> UInt64 {
+        compressionGuardGeneration &+= 1
+        let generation = compressionGuardGeneration
         UIApplication.shared.isIdleTimerDisabled = true
         if compressionBackgroundTaskID == .invalid {
             compressionBackgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "VideoCompression") { [weak self] in
                 Task { @MainActor in
-                    self?.endCompressionLifecycleGuards()
+                    self?.endCompressionLifecycleGuards(forGeneration: generation)
                 }
             }
         }
+        return generation
     }
 
-    private func endCompressionLifecycleGuards() {
+    private func endCompressionLifecycleGuards(forGeneration generation: UInt64?) {
+        if let generation = generation, generation != compressionGuardGeneration {
+            return
+        }
         UIApplication.shared.isIdleTimerDisabled = (backgroundTaskID != .invalid)
         if compressionBackgroundTaskID != .invalid {
             let taskID = compressionBackgroundTaskID
@@ -1673,22 +1834,29 @@ final class GalleryViewModel: ObservableObject {
 }
 
 enum Haptics {
+    @MainActor private static let selectionGenerator = UISelectionFeedbackGenerator()
+    @MainActor private static let lightImpactGenerator = UIImpactFeedbackGenerator(style: .light)
+    @MainActor private static let mediumImpactGenerator = UIImpactFeedbackGenerator(style: .medium)
+    @MainActor private static let notificationGenerator = UINotificationFeedbackGenerator()
+
     @MainActor
     static func selectionChanged() {
-        let generator = UISelectionFeedbackGenerator()
-        generator.selectionChanged()
+        selectionGenerator.selectionChanged()
     }
 
     @MainActor
     static func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
-        let generator = UIImpactFeedbackGenerator(style: style)
-        generator.impactOccurred()
+        switch style {
+        case .light:
+            lightImpactGenerator.impactOccurred()
+        default:
+            mediumImpactGenerator.impactOccurred()
+        }
     }
 
     @MainActor
     static func notifySuccess() {
-        let generator = UINotificationFeedbackGenerator()
-        generator.notificationOccurred(.success)
+        notificationGenerator.notificationOccurred(.success)
     }
 }
 

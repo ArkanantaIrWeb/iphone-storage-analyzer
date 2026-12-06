@@ -30,7 +30,7 @@ struct MediaThumbnailView: View {
                 }
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .cornerRadius(cornerRadius)
         .onAppear {
             loadIfNeeded(for: item)
         }

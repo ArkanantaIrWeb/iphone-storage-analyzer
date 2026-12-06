@@ -7,7 +7,6 @@ struct SwipeTriageView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @StateObject private var videoController = SwipeCardVideoPlayerController()
-    @State private var dragOffset: CGSize = .zero
     @State private var outgoingCard: OutgoingSwipeCard?
     @State private var clearOutgoingTask: Task<Void, Never>?
     @State private var previewingItem: MediaItem?
@@ -46,10 +45,13 @@ struct SwipeTriageView: View {
                     viewModel: viewModel,
                     videoController: videoController,
                     remainingItems: remainingItems,
-                    dragOffset: $dragOffset,
                     outgoingCard: outgoingCard,
-                    onCommitSwipe: { swipedItem, markForDeletion in
-                        performSwipeCommit(for: swipedItem, markForDeletion: markForDeletion)
+                    onCommitSwipe: { swipedItem, markForDeletion, releaseOffset in
+                        performSwipeCommit(
+                            for: swipedItem,
+                            markForDeletion: markForDeletion,
+                            releaseOffset: releaseOffset
+                        )
                     },
                     onOpenFullScreen: { tappedItem in
                         videoController.releasePlayer()
@@ -105,7 +107,6 @@ struct SwipeTriageView: View {
             ReviewBasketSheetView(viewModel: viewModel)
         }
         .onChange(of: viewModel.activeSwipeSession.sessionStorageKey) { _ in
-            dragOffset = .zero
             outgoingCard = nil
         }
         .onDisappear {
@@ -578,19 +579,20 @@ struct SwipeTriageView: View {
 
     // MARK: - Actions
 
-    private func performSwipeCommit(for item: MediaItem, markForDeletion: Bool) {
+    private func performSwipeCommit(
+        for item: MediaItem,
+        markForDeletion: Bool,
+        releaseOffset: CGSize = .zero
+    ) {
         clearOutgoingTask?.cancel()
         videoController.releasePlayer()
 
         if reduceMotion {
-            dragOffset = .zero
             outgoingCard = nil
             viewModel.commitSwipeDecision(for: item, markForDeletion: markForDeletion)
             return
         }
 
-        let releaseOffset = dragOffset
-        dragOffset = .zero
         outgoingCard = OutgoingSwipeCard(
             item: item,
             markForDeletion: markForDeletion,
@@ -626,7 +628,6 @@ struct SwipeTriageView: View {
 
         let spring: Animation? = reduceMotion ? nil : .interpolatingSpring(stiffness: 300, damping: 25)
         withAnimation(spring) {
-            dragOffset = .zero
             viewModel.undoLastSwipeDecision()
         }
     }

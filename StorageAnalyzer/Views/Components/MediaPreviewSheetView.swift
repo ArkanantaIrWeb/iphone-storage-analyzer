@@ -19,6 +19,7 @@ struct MediaPreviewSheetView: View {
     @State private var activeRequestID: PHImageRequestID = PHInvalidImageRequestID
     @State private var downloadProgress: Double?
     @State private var isLoadingMedia = true
+    @State private var loadFailed = false
     @State private var isShowingMetadata = true
     @State private var isShowingCompressor = false
     @State private var dismissDragOffsetY: CGFloat = 0
@@ -93,6 +94,11 @@ struct MediaPreviewSheetView: View {
         .onDisappear {
             cleanupResources()
         }
+        .onChange(of: viewModel.items.count) { _ in
+            if !viewModel.items.contains(where: { $0.id == currentItem.id }) {
+                dismiss()
+            }
+        }
     }
 
     private var verticalSwipeDismissGesture: some Gesture {
@@ -146,25 +152,49 @@ struct MediaPreviewSheetView: View {
 
     private var loadingPlaceholder: some View {
         VStack(spacing: 12) {
-            ProgressView()
-                .tint(.white)
-                .scaleEffect(1.15)
+            if loadFailed {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 30))
+                    .foregroundColor(.orange)
 
-            if let progress = downloadProgress, progress < 1.0 {
-                Text(L10n.format("preview.downloading_icloud", Int((progress * 100).rounded())))
-                    .font(.system(size: 13, weight: .medium).monospacedDigit())
-                    .foregroundColor(.white.opacity(0.85))
-            } else if isLoadingMedia {
-                Text(
-                    isVideoKind
-                        ? L10n.tr("preview.loading_video")
-                        : (isLivePhotoKind ? L10n.tr("preview.loading_live") : L10n.tr("preview.loading_photo"))
-                )
+                Text(L10n.tr("preview.load_failed"))
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(.white.opacity(0.75))
+                    .foregroundColor(.white.opacity(0.9))
+                    .multilineTextAlignment(.center)
+
+                Button {
+                    loadMediaAndMetadata(for: currentItem)
+                } label: {
+                    Text(L10n.tr("action.retry"))
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(Color.blue))
+                }
+                .buttonStyle(.plain)
+            } else {
+                ProgressView()
+                    .tint(.white)
+                    .scaleEffect(1.15)
+
+                if let progress = downloadProgress, progress < 1.0 {
+                    Text(L10n.format("preview.downloading_icloud", Int((progress * 100).rounded())))
+                        .font(.system(size: 13, weight: .medium).monospacedDigit())
+                        .foregroundColor(.white.opacity(0.85))
+                } else if isLoadingMedia {
+                    Text(
+                        isVideoKind
+                            ? L10n.tr("preview.loading_video")
+                            : (isLivePhotoKind ? L10n.tr("preview.loading_live") : L10n.tr("preview.loading_photo"))
+                    )
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(.white.opacity(0.75))
+                }
             }
         }
         .padding(18)
+        .frame(maxWidth: 260)
         .background(.ultraThinMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
@@ -413,6 +443,7 @@ struct MediaPreviewSheetView: View {
 
     private func loadMediaAndMetadata(for targetItem: MediaItem) {
         isLoadingMedia = true
+        loadFailed = false
         metadata = nil
         downloadProgress = nil
 
@@ -436,8 +467,12 @@ struct MediaPreviewSheetView: View {
                     self.isLoadingMedia = false
                     self.downloadProgress = nil
                     self.activeRequestID = PHInvalidImageRequestID
-                    guard let playerItem = playerItem else { return }
+                    guard let playerItem = playerItem else {
+                        self.loadFailed = true
+                        return
+                    }
 
+                    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
                     let avPlayer = AVPlayer(playerItem: playerItem)
                     self.player = avPlayer
                     avPlayer.play()
@@ -472,6 +507,9 @@ struct MediaPreviewSheetView: View {
                         self.isLoadingMedia = false
                         self.downloadProgress = nil
                         self.activeRequestID = PHInvalidImageRequestID
+                        if self.livePhoto == nil {
+                            self.loadFailed = true
+                        }
                     }
                 }
             )
@@ -491,6 +529,9 @@ struct MediaPreviewSheetView: View {
                         self.isLoadingMedia = false
                         self.downloadProgress = nil
                         self.activeRequestID = PHInvalidImageRequestID
+                        if self.fullImage == nil {
+                            self.loadFailed = true
+                        }
                     }
                 }
             )

@@ -86,14 +86,7 @@ struct MediaGridCellView: View {
             )
             .overlay(selectionCheckmarkOverlay, alignment: .topTrailing)
             .overlay(bottomRightSizePill, alignment: .bottomTrailing)
-            .background(
-                GeometryReader { proxy in
-                    Color.clear.preference(
-                        key: VisibleCellFramesKey.self,
-                        value: isSelectionMode ? [item.id: proxy.frame(in: .named("GalleryScroll"))] : [:]
-                    )
-                }
-            )
+            .background(selectionFrameReader)
             .scaleEffect(isSelected && !reduceMotion ? 0.94 : 1.0)
             .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.78), value: isSelected)
             .contentShape(Rectangle())
@@ -107,6 +100,18 @@ struct MediaGridCellView: View {
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
             .onTapGesture(perform: onTap)
             .onLongPressGesture(minimumDuration: 0.32, perform: onLongPress)
+    }
+
+    @ViewBuilder
+    private var selectionFrameReader: some View {
+        if isSelectionMode {
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: VisibleCellFramesKey.self,
+                    value: [item.id: proxy.frame(in: .named("GalleryScroll"))]
+                )
+            }
+        }
     }
 
     @ViewBuilder

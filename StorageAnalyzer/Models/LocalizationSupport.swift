@@ -29,6 +29,7 @@ enum L10n {
 
     private static let lock = NSLock()
     private static let baseBundle = Bundle(for: LocalizationBundleToken.self)
+    private static var dateFormatterCache: [String: DateFormatter] = [:]
     private static var cachedLanguage: AppLanguage = {
         let raw = UserDefaults.standard.string(forKey: storageKey) ?? AppLanguage.system.rawValue
         return AppLanguage(rawValue: raw) ?? .system
@@ -92,10 +93,41 @@ enum L10n {
         dateStyle: DateFormatter.Style = .medium,
         timeStyle: DateFormatter.Style = .none
     ) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = effectiveLocale
-        formatter.dateStyle = dateStyle
-        formatter.timeStyle = timeStyle
-        return formatter.string(from: date)
+        let locale = effectiveLocale
+        let key = "s|\(locale.identifier)|\(dateStyle.rawValue)|\(timeStyle.rawValue)"
+        lock.lock()
+        let formatter: DateFormatter
+        if let existing = dateFormatterCache[key] {
+            formatter = existing
+        } else {
+            let created = DateFormatter()
+            created.locale = locale
+            created.dateStyle = dateStyle
+            created.timeStyle = timeStyle
+            dateFormatterCache[key] = created
+            formatter = created
+        }
+        let formatted = formatter.string(from: date)
+        lock.unlock()
+        return formatted
+    }
+
+    static func formatDateTemplate(_ date: Date, template: String) -> String {
+        let locale = effectiveLocale
+        let key = "t|\(locale.identifier)|\(template)"
+        lock.lock()
+        let formatter: DateFormatter
+        if let existing = dateFormatterCache[key] {
+            formatter = existing
+        } else {
+            let created = DateFormatter()
+            created.locale = locale
+            created.setLocalizedDateFormatFromTemplate(template)
+            dateFormatterCache[key] = created
+            formatter = created
+        }
+        let formatted = formatter.string(from: date)
+        lock.unlock()
+        return formatted
     }
 }

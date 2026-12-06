@@ -42,15 +42,7 @@ struct DateRangeFilter: Equatable, Hashable {
     var compactTitle: String {
         let earlier = min(startDate, endDate)
         let later = max(startDate, endDate)
-        let formatter = Self.makeShortFormatter()
-        return "\(formatter.string(from: earlier)) – \(formatter.string(from: later))"
-    }
-
-    private static func makeShortFormatter() -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = L10n.effectiveLocale
-        formatter.setLocalizedDateFormatFromTemplate("MMMd")
-        return formatter
+        return "\(L10n.formatDateTemplate(earlier, template: "MMMd")) – \(L10n.formatDateTemplate(later, template: "MMMd"))"
     }
 }
 
@@ -477,8 +469,6 @@ struct FilterCriteria: Equatable {
             ascendingSections ? lhs < rhs : lhs > rhs
         }
 
-        let monthFormatter = Self.makeMonthFormatter()
-        let dayFormatter = Self.makeDayFormatter()
         var sections: [MediaSection] = sortedKeys.map { keyDate in
             let groupItems = buckets[keyDate] ?? []
             let totalBytes = groupItems.reduce(into: Int64(0)) { $0 += $1.fileSize }
@@ -486,10 +476,10 @@ struct FilterCriteria: Equatable {
             let idPrefix: String
             switch timeGroupingMode {
             case .byMonth:
-                title = monthFormatter.string(from: keyDate)
+                title = L10n.formatDateTemplate(keyDate, template: "MMMM yyyy")
                 idPrefix = "month"
             case .byDay:
-                title = dayFormatter.string(from: keyDate)
+                title = L10n.formatDate(keyDate, dateStyle: .long, timeStyle: .none)
                 idPrefix = "day"
             case .allDates:
                 title = L10n.tr("media.all_media")
@@ -604,12 +594,11 @@ struct FilterCriteria: Equatable {
             return lhs.key > rhs.key
         }
 
-        let monthFormatter = makeMonthFormatter()
         return sorted.prefix(limit).map { monthStart, stats in
             let monthEnd = calendar.date(byAdding: DateComponents(month: 1, second: -1), to: monthStart) ?? monthStart
             return MonthStorageSummary(
                 id: "month-\(Int(monthStart.timeIntervalSince1970))",
-                title: monthFormatter.string(from: monthStart),
+                title: L10n.formatDateTemplate(monthStart, template: "MMMM yyyy"),
                 startDate: monthStart,
                 endDate: monthEnd,
                 itemCount: stats.count,
@@ -647,20 +636,5 @@ struct FilterCriteria: Equatable {
                 return lhs.fileSize > rhs.fileSize
             }
         }
-    }
-
-    private static func makeMonthFormatter() -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = L10n.effectiveLocale
-        formatter.setLocalizedDateFormatFromTemplate("MMMM yyyy")
-        return formatter
-    }
-
-    private static func makeDayFormatter() -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = L10n.effectiveLocale
-        formatter.dateStyle = .long
-        formatter.timeStyle = .none
-        return formatter
     }
 }

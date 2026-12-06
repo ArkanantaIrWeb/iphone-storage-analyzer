@@ -245,7 +245,7 @@ struct GalleryView: View {
             Divider()
 
             Button {
-                UISelectionFeedbackGenerator().selectionChanged()
+                Haptics.selectionChanged()
                 viewModel.displayMode = .list
             } label: {
                 if viewModel.displayMode == .list {
@@ -293,14 +293,18 @@ struct GalleryView: View {
             .onChanged { value in
                 guard viewModel.displayMode == .grid && isActiveSelectionInteraction else { return }
 
-                let ordered = visuallyOrderedItems
                 if !hitTestStore.isDraggingSelection {
                     let dx = abs(value.translation.width)
                     let dy = abs(value.translation.height)
                     // Require horizontal/diagonal intent so vertical scrolling remains undisturbed.
                     guard dx > dy * 1.1 else { return }
-                    guard let startID = hitTestStore.itemID(at: value.startLocation),
-                          let startIndex = ordered.firstIndex(where: { $0.id == startID }) else {
+                    let ordered = visuallyOrderedItems
+                    guard let startID = hitTestStore.itemID(at: value.startLocation) else {
+                        return
+                    }
+                    hitTestStore.prepareDragSession(orderedItems: ordered)
+                    guard let startIndex = hitTestStore.dragIndex(of: startID) else {
+                        hitTestStore.resetDrag()
                         return
                     }
 
@@ -313,7 +317,7 @@ struct GalleryView: View {
 
                 guard hitTestStore.isDraggingSelection else { return }
                 hitTestStore.lastDragPoint = value.location
-                applyDragHit(at: value.location, in: ordered)
+                applyDragHit(at: value.location)
 
                 let edgeZone: CGFloat = 68
                 if value.location.y < edgeZone {
@@ -330,20 +334,21 @@ struct GalleryView: View {
             }
     }
 
-    private func applyDragHit(at point: CGPoint, in ordered: [MediaItem]) {
-        guard let hitID = hitTestStore.itemID(at: point),
-              let hitIndex = ordered.firstIndex(where: { $0.id == hitID }) else {
+    private func applyDragHit(at point: CGPoint) {
+        let ordered = hitTestStore.dragOrderedItems
+        guard !ordered.isEmpty,
+              let hitID = hitTestStore.itemID(at: point),
+              let hitIndex = hitTestStore.dragIndex(of: hitID) else {
             return
         }
 
         let previousIndex = hitTestStore.lastHitIndex ?? hitIndex
         let lower = min(previousIndex, hitIndex)
         let upper = max(previousIndex, hitIndex)
+        guard lower >= 0, upper < ordered.count else { return }
 
-        for idx in lower...upper {
-            let item = ordered[idx]
-            viewModel.setSelection(hitTestStore.targetSelectionValue, for: item)
-        }
+        let batch = Array(ordered[lower...upper])
+        _ = viewModel.setSelection(hitTestStore.targetSelectionValue, for: batch, emitHaptic: true)
         hitTestStore.lastHitIndex = hitIndex
     }
 
@@ -361,7 +366,7 @@ struct GalleryView: View {
     }
 
     private func handleEdgeAutoScroll(proxy: ScrollViewProxy) {
-        let ordered = visuallyOrderedItems
+        let ordered = hitTestStore.dragOrderedItems
         guard hitTestStore.isDraggingSelection,
               edgeScrollDirection != 0,
               !ordered.isEmpty,
@@ -386,9 +391,8 @@ struct GalleryView: View {
 
         let lower = min(lastIdx, targetIndex)
         let upper = max(lastIdx, targetIndex)
-        for idx in lower...upper {
-            viewModel.setSelection(hitTestStore.targetSelectionValue, for: ordered[idx])
-        }
+        let batch = Array(ordered[lower...upper])
+        _ = viewModel.setSelection(hitTestStore.targetSelectionValue, for: batch, emitHaptic: false)
         hitTestStore.lastHitIndex = targetIndex
     }
 
@@ -421,6 +425,15 @@ struct GalleryView: View {
 
     private func preheatItems(in section: MediaSection, around item: MediaItem, targetSize: CGSize) {
         guard !section.items.isEmpty, let index = section.index(of: item) else { return }
+        let step = (viewModel.displayMode == .grid) ? gridColumnCount : 3
+        guard hitTestStore.shouldPreheat(
+            sectionID: section.id,
+            index: index,
+            targetSize: targetSize,
+            minStep: step
+        ) else {
+            return
+        }
         let start = max(0, index - 6)
         let end = min(section.items.count, index + 1 + preheatLookahead)
         guard start < end else { return }

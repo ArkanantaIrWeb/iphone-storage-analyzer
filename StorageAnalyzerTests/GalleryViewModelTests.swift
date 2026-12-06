@@ -476,6 +476,10 @@ final class GalleryViewModelTests: XCTestCase {
 
         XCTAssertTrue(viewModel.setSelection(false, for: item1))
         XCTAssertFalse(viewModel.isSelected(item1))
+
+        XCTAssertTrue(viewModel.setSelection(true, for: [item1, item2]))
+        XCTAssertFalse(viewModel.setSelection(true, for: [item1, item2]))
+        XCTAssertEqual(viewModel.selectedCount, 2)
     }
 
     func testSwipeSessionFilteringAndOnThisDay() {
@@ -860,6 +864,7 @@ final class GalleryViewModelTests: XCTestCase {
     func testLocalizationKeysShareCardRendererAndCacheClear() async {
         // Verify core localized strings resolve from Localizable.strings rather than returning raw keys
         XCTAssertNotEqual(L10n.tr("tab.summary"), "tab.summary")
+        XCTAssertNotEqual(L10n.tr("preview.load_failed"), "preview.load_failed")
         XCTAssertNotEqual(L10n.tr("about.promise.offline_title"), "about.promise.offline_title")
         XCTAssertNotEqual(L10n.tr("about.developer.section"), "about.developer.section")
         let formattedShareHeadline = L10n.format("share.card.headline", "4.6 GB")
@@ -878,11 +883,15 @@ final class GalleryViewModelTests: XCTestCase {
             similarAnalyzer: mockSimilar
         )
 
-        // Verify live in-app Indonesian / English switching
+        // Verify live in-app Indonesian / English switching (including cached date formatting)
+        let sampleDate = Date(timeIntervalSince1970: 1_700_000_000)
         viewModel.appLanguage = .indonesian
         XCTAssertEqual(L10n.tr("tab.summary"), "Ringkasan")
+        let idDate = L10n.formatDateTemplate(sampleDate, template: "MMMM yyyy")
         viewModel.appLanguage = .english
         XCTAssertEqual(L10n.tr("tab.summary"), "Summary")
+        let enDate = L10n.formatDateTemplate(sampleDate, template: "MMMM yyyy")
+        XCTAssertNotEqual(idDate, enDate)
         viewModel.appLanguage = .system
 
         viewModel.clearAllCachesAndRescan()

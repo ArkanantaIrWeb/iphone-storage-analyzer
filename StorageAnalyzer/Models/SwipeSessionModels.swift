@@ -117,40 +117,39 @@ final class SwipeProgressStore {
     private static let defaultsKey = "swipeReviewedItemIDsBySession_v1"
 
     private let userDefaults: UserDefaults
-    private var cache: [String: [String]]
+    private var cache: [String: Set<String>]
 
     init(userDefaults: UserDefaults = .standard) {
         self.userDefaults = userDefaults
         if let stored = userDefaults.dictionary(forKey: Self.defaultsKey) as? [String: [String]] {
-            self.cache = stored
+            self.cache = stored.mapValues { Set($0) }
         } else {
             self.cache = [:]
         }
     }
 
     func allReviewedSets() -> [String: Set<String>] {
-        cache.mapValues { Set($0) }
+        cache
     }
 
     func reviewedIDs(for sessionKey: String) -> Set<String> {
-        Set(cache[sessionKey] ?? [])
+        cache[sessionKey] ?? []
     }
 
     func markReviewed(_ itemID: String, for sessionKey: String) {
-        var set = Set(cache[sessionKey] ?? [])
+        var set = cache[sessionKey] ?? []
         let inserted = set.insert(itemID).inserted
         guard inserted else { return }
-        cache[sessionKey] = Array(set)
+        cache[sessionKey] = set
         persist()
     }
 
     func unmarkReviewed(_ itemID: String, for sessionKey: String) {
-        var set = Set(cache[sessionKey] ?? [])
-        guard set.remove(itemID) != nil else { return }
+        guard var set = cache[sessionKey], set.remove(itemID) != nil else { return }
         if set.isEmpty {
             cache.removeValue(forKey: sessionKey)
         } else {
-            cache[sessionKey] = Array(set)
+            cache[sessionKey] = set
         }
         persist()
     }
@@ -164,13 +163,13 @@ final class SwipeProgressStore {
         guard !deletedIDs.isEmpty else { return }
         var didChange = false
         for (key, ids) in cache {
-            let filtered = ids.filter { !deletedIDs.contains($0) }
-            if filtered.count != ids.count {
+            let remaining = ids.subtracting(deletedIDs)
+            if remaining.count != ids.count {
                 didChange = true
-                if filtered.isEmpty {
+                if remaining.isEmpty {
                     cache.removeValue(forKey: key)
                 } else {
-                    cache[key] = filtered
+                    cache[key] = remaining
                 }
             }
         }
@@ -180,6 +179,7 @@ final class SwipeProgressStore {
     }
 
     private func persist() {
-        userDefaults.set(cache, forKey: Self.defaultsKey)
+        let serialized = cache.mapValues { Array($0) }
+        userDefaults.set(serialized, forKey: Self.defaultsKey)
     }
 }

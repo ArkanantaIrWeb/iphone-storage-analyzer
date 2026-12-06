@@ -82,7 +82,7 @@ private struct CachedLibrarySnapshot: Codable {
 }
 
 /// Binary property-list disk cache enabling instant cold-start hydration and incremental delta sync.
-final class ScanMetadataCache {
+final class ScanMetadataCache: @unchecked Sendable {
     static let currentVersion = 2
 
     private let cacheURL: URL?

@@ -147,6 +147,7 @@ final class SwipeCardVideoPlayerController: ObservableObject {
                 self.activeRequestID = PHInvalidImageRequestID
 
                 guard let playerItem = playerItem else { return }
+                try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
                 let avPlayer = AVPlayer(playerItem: playerItem)
                 avPlayer.isMuted = self.isMuted
                 avPlayer.actionAtItemEnd = .none
@@ -182,20 +183,31 @@ struct SwipeDeckView: View {
     @ObservedObject var videoController: SwipeCardVideoPlayerController
 
     let remainingItems: [MediaItem]
-    @Binding var dragOffset: CGSize
     let outgoingCard: OutgoingSwipeCard?
-    let onCommitSwipe: (MediaItem, Bool) -> Void
+    let onCommitSwipe: (MediaItem, Bool, CGSize) -> Void
     let onOpenFullScreen: (MediaItem) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dragOffset: CGSize = .zero
     @State private var crossedThresholdDirection = 0
 
     private let swipeThreshold: CGFloat = 95
     private let cardTargetSize = CGSize(width: 720, height: 900)
 
+    private struct StackEntry: Identifiable {
+        let item: MediaItem
+        let depth: Int
+        var id: String { item.id }
+    }
+
     private var activeItem: MediaItem? { remainingItems.first }
-    private var nextItem: MediaItem? { remainingItems.dropFirst().first }
-    private var thirdItem: MediaItem? { remainingItems.dropFirst(2).first }
+
+    /// Back-to-front top-3 stack preserving each card's SwiftUI identity (`item.id`) across promotions.
+    private var visibleStackEntries: [StackEntry] {
+        Array(remainingItems.prefix(3).enumerated())
+            .reversed()
+            .map { StackEntry(item: $0.element, depth: $0.offset) }
+    }
 
     private var dragProgress: CGFloat {
         min(1.0, abs(dragOffset.width) / swipeThreshold)
@@ -203,73 +215,64 @@ struct SwipeDeckView: View {
 
     var body: some View {
         ZStack {
-            if let third = thirdItem {
+            ForEach(visibleStackEntries) { entry in
+                let isActive = (entry.depth == 0)
+                let item = entry.item
+                let scale: CGFloat = {
+                    if reduceMotion { return 1.0 }
+                    switch entry.depth {
+                    case 0: return 1.0
+                    case 1: return 0.94 + (0.06 * dragProgress)
+                    default: return 0.88
+                    }
+                }()
+                let yDepthOffset: CGFloat = {
+                    if reduceMotion { return 0 }
+                    switch entry.depth {
+                    case 0: return 0
+                    case 1: return 12 * (1.0 - dragProgress)
+                    default: return 24
+                    }
+                }()
+                let cardOpacity: Double = {
+                    switch entry.depth {
+                    case 0: return 1.0
+                    case 1: return 0.72 + (0.28 * Double(dragProgress))
+                    default: return 0.38
+                    }
+                }()
+
                 SwipeCardSurfaceView(
-                    item: third,
+                    item: item,
                     targetSize: cardTargetSize,
                     viewModel: viewModel,
-                    videoController: nil,
-                    dragOffset: .zero,
+                    videoController: isActive ? videoController : nil,
+                    dragOffset: isActive ? dragOffset : .zero,
                     swipeThreshold: swipeThreshold,
-                    isActiveCard: false,
-                    onToggleMute: nil,
-                    onOpenFullScreen: nil
-                )
-                .scaleEffect(reduceMotion ? 1.0 : 0.88)
-                .offset(y: reduceMotion ? 0 : 24)
-                .opacity(0.38)
-                .allowsHitTesting(false)
-                .zIndex(0)
-            }
-
-            if let second = nextItem {
-                let scale = reduceMotion ? 1.0 : (0.94 + 0.06 * dragProgress)
-                let yOffset = reduceMotion ? 0 : (12 * (1.0 - dragProgress))
-                let opacity = 0.72 + (0.28 * Double(dragProgress))
-
-                SwipeCardSurfaceView(
-                    item: second,
-                    targetSize: cardTargetSize,
-                    viewModel: viewModel,
-                    videoController: nil,
-                    dragOffset: .zero,
-                    swipeThreshold: swipeThreshold,
-                    isActiveCard: false,
-                    onToggleMute: nil,
-                    onOpenFullScreen: nil
+                    isActiveCard: isActive,
+                    onToggleMute: isActive ? { videoController.toggleMute() } : nil,
+                    onOpenFullScreen: isActive ? { onOpenFullScreen(item) } : nil
                 )
                 .scaleEffect(scale)
-                .offset(y: yOffset)
-                .opacity(opacity)
-                .allowsHitTesting(false)
-                .zIndex(1)
-            }
-
-            if let active = activeItem {
-                SwipeCardSurfaceView(
-                    item: active,
-                    targetSize: cardTargetSize,
-                    viewModel: viewModel,
-                    videoController: videoController,
-                    dragOffset: dragOffset,
-                    swipeThreshold: swipeThreshold,
-                    isActiveCard: true,
-                    onToggleMute: {
-                        videoController.toggleMute()
-                    },
-                    onOpenFullScreen: {
-                        onOpenFullScreen(active)
-                    }
+                .offset(
+                    x: isActive ? dragOffset.width : 0,
+                    y: isActive ? (dragOffset.height * 0.14) : yDepthOffset
                 )
-                .id(active.id)
-                .offset(x: dragOffset.width, y: dragOffset.height * 0.14)
-                .rotationEffect(reduceMotion ? .zero : .degrees(Double(dragOffset.width / 22)))
+                .rotationEffect(
+                    isActive && !reduceMotion
+                        ? .degrees(Double(dragOffset.width / 22))
+                        : .zero
+                )
+                .opacity(cardOpacity)
                 .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .allowsHitTesting(isActive)
                 .onTapGesture {
-                    handleCardTap(for: active)
+                    if isActive {
+                        handleCardTap(for: item)
+                    }
                 }
-                .gesture(cardDragGesture(for: active))
-                .zIndex(2)
+                .gesture(cardDragGesture(for: item))
+                .zIndex(Double(3 - entry.depth))
             }
 
             if let outgoing = outgoingCard {
@@ -292,7 +295,7 @@ struct SwipeDeckView: View {
                 .rotationEffect(reduceMotion ? .zero : .degrees(Double(outgoing.offset.width / 22)))
                 .opacity(outgoing.opacity)
                 .allowsHitTesting(false)
-                .zIndex(3)
+                .zIndex(4)
             }
         }
         .frame(maxWidth: 460, maxHeight: .infinity)
@@ -301,8 +304,13 @@ struct SwipeDeckView: View {
             syncMemoryWindowAndVideo()
         }
         .onChange(of: activeItem?.id) { _ in
+            dragOffset = .zero
             crossedThresholdDirection = 0
             syncMemoryWindowAndVideo()
+        }
+        .onChange(of: viewModel.activeSwipeSession.sessionStorageKey) { _ in
+            dragOffset = .zero
+            crossedThresholdDirection = 0
         }
         .onChange(of: viewModel.selectedTab) { tab in
             if tab == .swipe {
@@ -332,6 +340,7 @@ struct SwipeDeckView: View {
     private func cardDragGesture(for item: MediaItem) -> some Gesture {
         DragGesture(minimumDistance: 10)
             .onChanged { value in
+                guard activeItem?.id == item.id, outgoingCard?.item.id != item.id else { return }
                 dragOffset = value.translation
 
                 let nextDirection: Int
@@ -351,15 +360,23 @@ struct SwipeDeckView: View {
                 }
             }
             .onEnded { value in
+                guard activeItem?.id == item.id, outgoingCard?.item.id != item.id else {
+                    dragOffset = .zero
+                    crossedThresholdDirection = 0
+                    return
+                }
                 let width = value.translation.width
                 let predictedWidth = value.predictedEndTranslation.width
+                let releaseOffset = dragOffset
 
                 if width <= -swipeThreshold || predictedWidth <= -155 {
                     crossedThresholdDirection = 0
-                    onCommitSwipe(item, true)
+                    dragOffset = .zero
+                    onCommitSwipe(item, true, releaseOffset)
                 } else if width >= swipeThreshold || predictedWidth >= 155 {
                     crossedThresholdDirection = 0
-                    onCommitSwipe(item, false)
+                    dragOffset = .zero
+                    onCommitSwipe(item, false, releaseOffset)
                 } else {
                     crossedThresholdDirection = 0
                     let snapSpring: Animation? = reduceMotion
@@ -476,7 +493,7 @@ private struct SwipeCardSurfaceView: View {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .stroke(Color(UIColor.separator).opacity(0.28), lineWidth: 0.5)
             )
-            .shadow(color: Color.black.opacity(isActiveCard ? 0.14 : 0.06), radius: isActiveCard ? 16 : 8, x: 0, y: 6)
+            .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 4)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.kind.displayName), \(item.formattedFileSize)")
