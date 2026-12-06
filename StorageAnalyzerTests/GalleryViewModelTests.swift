@@ -187,8 +187,9 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.items.map(\.id), ["p1"])
         XCTAssertEqual(viewModel.totalScannedBytes, 5_000_000)
         XCTAssertEqual(viewModel.lifetimeFreedBytes, 1_404_000_000)
-        XCTAssertNotNil(viewModel.freedToastMessage)
-        XCTAssertTrue(viewModel.freedToastMessage?.contains("Berhasil mengosongkan") == true)
+        let expectedToast = L10n.format("toast.freed_space", MediaSizeFormatter.string(fromByteCount: 1_404_000_000))
+        XCTAssertEqual(viewModel.freedToastMessage, expectedToast)
+        XCTAssertTrue(viewModel.canShareLastAchievement)
     }
 
     func testExplorerQuickPillsAndDashboardNavigation() async {
@@ -282,7 +283,11 @@ final class GalleryViewModelTests: XCTestCase {
         let meta245 = MediaInspectionMetadata(fileName: "IMG_004.MOV", frameRate: 24.5)
         XCTAssertEqual(meta245.formattedFrameRate, "24.5 fps")
 
-        XCTAssertEqual(MediaSizeFormatter.exactBytesString(fromByteCount: 428_412_928), "428,412,928 bytes")
+        let expectedNumber = NumberFormatter.localizedString(from: NSNumber(value: 428_412_928), number: .decimal)
+        XCTAssertEqual(
+            MediaSizeFormatter.exactBytesString(fromByteCount: 428_412_928),
+            L10n.format("size.exact_bytes", expectedNumber)
+        )
 
         let mockCache = MockThumbnailCache()
         let viewModel = GalleryViewModel(
@@ -844,6 +849,32 @@ final class GalleryViewModelTests: XCTestCase {
         XCTAssertFalse(viewModel.items.contains(where: { $0.id == "orig-4k" }))
         XCTAssertTrue(viewModel.items.contains(where: { $0.id == "comp-1080p" }))
         XCTAssertEqual(viewModel.lifetimeFreedBytes, 364_000_000)
+        XCTAssertTrue(viewModel.canShareLastAchievement)
+    }
+
+    func testLocalizationKeysShareCardRendererAndCacheClear() async {
+        // Verify core localized strings resolve from Localizable.strings rather than returning raw keys
+        XCTAssertNotEqual(L10n.tr("tab.summary"), "tab.summary")
+        XCTAssertNotEqual(L10n.tr("about.promise.headline"), "about.promise.headline")
+        XCTAssertNotEqual(L10n.tr("share.card.headline"), "share.card.headline")
+
+        let rendered = CleanupShareCardRenderer.renderSummaryCard(formattedFreedSize: "4.6 GB")
+        XCTAssertNotNil(rendered.cgImage)
+        XCTAssertEqual(rendered.size, CleanupShareCardRenderer.cardSize)
+
+        let mockPhotoService = MockPhotoLibraryService(initialState: .authorized)
+        let mockSimilar = MockSimilarMediaService()
+        let viewModel = GalleryViewModel(
+            photoService: mockPhotoService,
+            thumbnailLoader: MockThumbnailCache(),
+            similarAnalyzer: mockSimilar
+        )
+
+        viewModel.clearAllCachesAndRescan()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(mockPhotoService.clearCacheCallCount, 1)
+        XCTAssertEqual(mockSimilar.clearCacheCallCount, 1)
+        XCTAssertEqual(viewModel.lastFreedBytes, 0)
     }
 }
 
@@ -855,6 +886,7 @@ private final class MockPhotoLibraryService: PhotoLibraryServicing {
     var cachedItemsToReturn: [MediaItem] = []
     var snapshotsToEmit: [LibraryScanSnapshot] = []
     var scanCallCount = 0
+    var clearCacheCallCount = 0
     var scanDelayNanoseconds: UInt64 = 0
 
     init(initialState: PhotoAuthorizationState) {
@@ -900,6 +932,10 @@ private final class MockPhotoLibraryService: PhotoLibraryServicing {
     }
 
     func deleteAssets(_ assets: [PHAsset]) async throws {}
+
+    func clearCache() {
+        clearCacheCallCount += 1
+    }
 
     @MainActor
     func presentLimitedLibraryPicker() {}
@@ -957,6 +993,11 @@ private final class MockThumbnailCache: ThumbnailLoading {
 
 private final class MockSimilarMediaService: SimilarMediaAnalyzing {
     var resultToReturn: SimilarAnalysisResult?
+    var clearCacheCallCount = 0
+
+    func clearCache() {
+        clearCacheCallCount += 1
+    }
 
     func loadCachedAnalysis(
         for items: [MediaItem],

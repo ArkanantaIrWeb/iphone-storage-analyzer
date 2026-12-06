@@ -16,23 +16,12 @@ extension MediaKind {
         }
     }
 
-    var indonesianShortName: String {
-        switch self {
-        case .photo:
-            return "Foto"
-        case .livePhoto:
-            return "Live Photo"
-        case .screenshot:
-            return "Screenshot"
-        case .video:
-            return "Video"
-        case .screenRecording:
-            return "Rekam Layar"
-        }
+    var shortLabel: String {
+        displayName
     }
 }
 
-/// Native iPhone-Storage-style horizontal segmented bar and legend.
+/// Native iPhone-Storage-style horizontal segmented bar and legend with VoiceOver summary.
 struct StorageSegmentedBarView: View {
     let segments: [StorageSegment]
     let barHeight: CGFloat
@@ -40,6 +29,14 @@ struct StorageSegmentedBarView: View {
     init(segments: [StorageSegment], barHeight: CGFloat = 14) {
         self.segments = segments
         self.barHeight = barHeight
+    }
+
+    private var barAccessibilityValue: String {
+        segments.map { segment in
+            let pct = Int((segment.fraction * 100).rounded())
+            return "\(segment.kind.displayName) \(segment.formattedSize) (\(pct)%)"
+        }
+        .joined(separator: ", ")
     }
 
     var body: some View {
@@ -67,6 +64,9 @@ struct StorageSegmentedBarView: View {
                 }
             }
             .frame(height: barHeight)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L10n.tr("a11y.storage_bar_label"))
+            .accessibilityValue(barAccessibilityValue)
 
             if !segments.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -78,7 +78,7 @@ struct StorageSegmentedBarView: View {
                                     .frame(width: 8, height: 8)
                                     .accessibilityHidden(true)
 
-                                Text(segment.kind.indonesianShortName)
+                                Text(segment.kind.displayName)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
 
@@ -86,6 +86,7 @@ struct StorageSegmentedBarView: View {
                                     .font(.caption.bold().monospacedDigit())
                                     .foregroundStyle(.primary)
                             }
+                            .accessibilityElement(children: .combine)
                         }
                     }
                 }

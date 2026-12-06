@@ -13,7 +13,7 @@ struct ContentView: View {
                     }
                     .navigationViewStyle(.stack)
                     .tabItem {
-                        Label("Ringkasan", systemImage: "chart.pie.fill")
+                        Label(L10n.tr("tab.summary"), systemImage: "chart.pie.fill")
                     }
                     .tag(AppTab.summary)
 
@@ -22,7 +22,7 @@ struct ContentView: View {
                     }
                     .navigationViewStyle(.stack)
                     .tabItem {
-                        Label("Jelajah", systemImage: "photo.on.rectangle.angled")
+                        Label(L10n.tr("tab.explore"), systemImage: "photo.on.rectangle.angled")
                     }
                     .tag(AppTab.explore)
 
@@ -31,7 +31,7 @@ struct ContentView: View {
                     }
                     .navigationViewStyle(.stack)
                     .tabItem {
-                        Label("Swipe", systemImage: "rectangle.stack.fill")
+                        Label(L10n.tr("tab.swipe"), systemImage: "rectangle.stack.fill")
                     }
                     .tag(AppTab.swipe)
                 }

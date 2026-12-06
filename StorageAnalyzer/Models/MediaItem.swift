@@ -14,30 +14,30 @@ enum MediaKind: String, CaseIterable, Identifiable, Hashable, Sendable {
     var displayName: String {
         switch self {
         case .photo:
-            return "Photo"
+            return L10n.tr("media.photo")
         case .livePhoto:
-            return "Live Photo"
+            return L10n.tr("media.live_photo")
         case .screenshot:
-            return "Screenshot"
+            return L10n.tr("media.screenshot")
         case .video:
-            return "Video"
+            return L10n.tr("media.video")
         case .screenRecording:
-            return "Screen Recording"
+            return L10n.tr("media.screen_recording")
         }
     }
 
     var pluralDisplayName: String {
         switch self {
         case .photo:
-            return "Photos"
+            return L10n.tr("media.photos")
         case .livePhoto:
-            return "Live Photos"
+            return L10n.tr("media.live_photos")
         case .screenshot:
-            return "Screenshots"
+            return L10n.tr("media.screenshots")
         case .video:
-            return "Videos"
+            return L10n.tr("media.videos")
         case .screenRecording:
-            return "Screen Recordings"
+            return L10n.tr("media.screen_recordings")
         }
     }
 
@@ -177,9 +177,9 @@ struct MediaInspectionMetadata: Equatable {
         guard let frameRate = frameRate, frameRate > 0 else { return nil }
         let rounded = (frameRate * 10).rounded() / 10
         if rounded.truncatingRemainder(dividingBy: 1) == 0 {
-            return "\(Int(rounded)) fps"
+            return L10n.format("format.frame_rate_int", Int(rounded))
         }
-        return String(format: "%.1f fps", rounded)
+        return L10n.format("format.frame_rate_dec", rounded)
     }
 }
 
@@ -235,7 +235,7 @@ enum MediaSizeFormatter {
     private static let decimalFormatter: NumberFormatter = {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
-        formatter.groupingSeparator = ","
+        formatter.locale = .current
         return formatter
     }()
 
@@ -246,6 +246,6 @@ enum MediaSizeFormatter {
     static func exactBytesString(fromByteCount bytes: Int64) -> String {
         let clamped = max(0, bytes)
         let formatted = decimalFormatter.string(from: NSNumber(value: clamped)) ?? "\(clamped)"
-        return "\(formatted) bytes"
+        return L10n.format("size.exact_bytes", formatted)
     }
 }

@@ -12,6 +12,7 @@ protocol SimilarMediaAnalyzing: AnyObject {
         sensitivity: SimilaritySensitivity,
         ignoreCache: Bool
     ) -> AsyncThrowingStream<SimilarAnalysisUpdate, Error>
+    func clearCache()
 }
 
 /// Pure image-sharpness evaluator using grayscale 2D Laplacian energy + strong-edge fraction.
@@ -93,6 +94,10 @@ final class SimilarMediaService: SimilarMediaAnalyzing {
         self.cache = cache
     }
 
+    func clearCache() {
+        cache.clearCache()
+    }
+
     func loadCachedAnalysis(
         for items: [MediaItem],
         sensitivity: SimilaritySensitivity
@@ -157,7 +162,7 @@ final class SimilarMediaService: SimilarMediaAnalyzing {
                         SimilarAnalysisUpdate(
                             processedCount: eligible.count,
                             totalCount: eligible.count,
-                            statusMessage: "Dimuat dari cache lokal",
+                            statusMessage: L10n.tr("similar.status.cached"),
                             result: cachedResult,
                             isCompleted: true
                         )
@@ -178,7 +183,7 @@ final class SimilarMediaService: SimilarMediaAnalyzing {
                         SimilarAnalysisUpdate(
                             processedCount: 0,
                             totalCount: 0,
-                            statusMessage: "Selesai",
+                            statusMessage: L10n.tr("action.done"),
                             result: emptyResult,
                             isCompleted: true
                         )
@@ -237,7 +242,7 @@ final class SimilarMediaService: SimilarMediaAnalyzing {
                     SimilarAnalysisUpdate(
                         processedCount: 0,
                         totalCount: totalToProcess,
-                        statusMessage: "Menganalisis foto dengan Apple Vision…",
+                        statusMessage: L10n.tr("similar.status.analyzing"),
                         result: nil,
                         isCompleted: false
                     )
@@ -363,7 +368,7 @@ final class SimilarMediaService: SimilarMediaAnalyzing {
                             SimilarAnalysisUpdate(
                                 processedCount: processed,
                                 totalCount: totalToProcess,
-                                statusMessage: "Menganalisis foto (\(processed)/\(totalToProcess))…",
+                                statusMessage: L10n.format("similar.status.analyzing_count", processed, totalToProcess),
                                 result: nil,
                                 isCompleted: false
                             )
@@ -402,7 +407,7 @@ final class SimilarMediaService: SimilarMediaAnalyzing {
                     SimilarAnalysisUpdate(
                         processedCount: totalToProcess,
                         totalCount: totalToProcess,
-                        statusMessage: "Analisis selesai",
+                        statusMessage: L10n.tr("action.done"),
                         result: result,
                         isCompleted: true
                     )

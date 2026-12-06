@@ -32,15 +32,15 @@ enum SwipeSessionFilter: Equatable, Hashable {
     var title: String {
         switch self {
         case .biggestVideos:
-            return "Video Terbesar"
+            return L10n.tr("swipe.session.biggest_videos")
         case .month(let summary):
             return summary.title
         case .screenshots:
-            return "Screenshot"
+            return L10n.tr("swipe.session.screenshots")
         case .onThisDay:
-            return "Hari Ini di Tahun Lalu"
+            return L10n.tr("swipe.session.on_this_day")
         case .allMedia:
-            return "Semua Media"
+            return L10n.tr("swipe.session.all_media")
         }
     }
 

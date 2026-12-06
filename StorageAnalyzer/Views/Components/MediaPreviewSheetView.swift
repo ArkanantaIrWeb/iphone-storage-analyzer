@@ -60,6 +60,7 @@ struct MediaPreviewSheetView: View {
 
     private static let detailDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
+        formatter.locale = .current
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
         return formatter
@@ -158,14 +159,14 @@ struct MediaPreviewSheetView: View {
                 .scaleEffect(1.15)
 
             if let progress = downloadProgress, progress < 1.0 {
-                Text("Mengunduh dari iCloud… \(Int((progress * 100).rounded()))%")
+                Text(L10n.format("preview.downloading_icloud", Int((progress * 100).rounded())))
                     .font(.system(size: 13, weight: .medium).monospacedDigit())
                     .foregroundColor(.white.opacity(0.85))
             } else if isLoadingMedia {
                 Text(
                     isVideoKind
-                        ? "Menyiapkan Video…"
-                        : (isLivePhotoKind ? "Memuat Live Photo…" : "Memuat Resolusi Penuh…")
+                        ? L10n.tr("preview.loading_video")
+                        : (isLivePhotoKind ? L10n.tr("preview.loading_live") : L10n.tr("preview.loading_photo"))
                 )
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(.white.opacity(0.75))
@@ -190,14 +191,14 @@ struct MediaPreviewSheetView: View {
                     .background(.ultraThinMaterial)
                     .clipShape(Circle())
             }
-            .accessibilityLabel("Close Preview")
+            .accessibilityLabel(L10n.tr("preview.a11y.close"))
 
             Spacer()
 
             HStack(spacing: 6) {
                 Image(systemName: currentItem.kind.systemImageName)
                     .font(.system(size: 12, weight: .semibold))
-                Text(currentItem.kind.indonesianShortName)
+                Text(currentItem.kind.displayName)
                     .font(.system(size: 13, weight: .semibold))
 
                 if let index = currentIndex {
@@ -223,7 +224,7 @@ struct MediaPreviewSheetView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "livephoto")
                                 .font(.system(size: 13, weight: .semibold))
-                            Text("LIVE")
+                            Text(L10n.tr("preview.live_button"))
                                 .font(.system(size: 12, weight: .bold))
                         }
                         .foregroundColor(.white)
@@ -232,7 +233,7 @@ struct MediaPreviewSheetView: View {
                         .background(.ultraThinMaterial)
                         .clipShape(Capsule())
                     }
-                    .accessibilityLabel("Putar Live Photo")
+                    .accessibilityLabel(L10n.tr("preview.a11y.play_live"))
                 }
 
                 if canCompressVideo {
@@ -243,7 +244,7 @@ struct MediaPreviewSheetView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.down.right.and.arrow.up.left")
                                 .font(.system(size: 12, weight: .semibold))
-                            Text("Kompres")
+                            Text(L10n.tr("preview.compress_button"))
                                 .font(.system(size: 12, weight: .bold))
                         }
                         .foregroundColor(.white)
@@ -251,7 +252,7 @@ struct MediaPreviewSheetView: View {
                         .padding(.vertical, 8)
                         .background(Capsule().fill(Color.teal.opacity(0.85)))
                     }
-                    .accessibilityLabel("Kompres Video Ini")
+                    .accessibilityLabel(L10n.tr("preview.a11y.compress"))
                 }
 
                 Button {
@@ -266,7 +267,7 @@ struct MediaPreviewSheetView: View {
                         .background(.ultraThinMaterial)
                         .clipShape(Circle())
                 }
-                .accessibilityLabel("Toggle Metadata Details")
+                .accessibilityLabel(L10n.tr("preview.a11y.info"))
             }
         }
         .padding(.horizontal, 16)
@@ -294,7 +295,7 @@ struct MediaPreviewSheetView: View {
                         .clipShape(Circle())
                 }
                 .disabled(!canGoPrevious)
-                .accessibilityLabel("Previous Item")
+                .accessibilityLabel(L10n.tr("preview.a11y.prev"))
 
                 Button {
                     withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
@@ -304,7 +305,7 @@ struct MediaPreviewSheetView: View {
                     HStack(spacing: 8) {
                         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                             .font(.system(size: 18, weight: .semibold))
-                        Text(isSelected ? "Dipilih untuk Dihapus" : "Pilih untuk Dihapus")
+                        Text(isSelected ? L10n.tr("preview.selected_delete") : L10n.tr("preview.select_delete"))
                             .font(.system(size: 15, weight: .semibold))
                     }
                     .foregroundColor(.white)
@@ -332,7 +333,7 @@ struct MediaPreviewSheetView: View {
                         .clipShape(Circle())
                 }
                 .disabled(!canGoNext)
-                .accessibilityLabel("Next Item")
+                .accessibilityLabel(L10n.tr("preview.a11y.next"))
             }
         }
         .padding(.horizontal, 16)
@@ -342,7 +343,7 @@ struct MediaPreviewSheetView: View {
     private var metadataCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text(metadata?.fileName ?? "Memuat nama file…")
+                Text(metadata?.fileName ?? L10n.tr("preview.loading_filename"))
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(.white)
                     .lineLimit(1)
@@ -352,7 +353,7 @@ struct MediaPreviewSheetView: View {
                 HStack(spacing: 4) {
                     Image(systemName: currentItem.isLocallyAvailable ? "iphone" : "icloud")
                         .font(.system(size: 11, weight: .semibold))
-                    Text(currentItem.isLocallyAvailable ? "Di iPhone" : "iCloud")
+                    Text(currentItem.isLocallyAvailable ? L10n.tr("location.on_iphone") : L10n.tr("location.icloud"))
                         .font(.system(size: 11, weight: .semibold))
                 }
                 .foregroundColor(currentItem.isLocallyAvailable ? Color(UIColor.systemGreen) : Color(UIColor.systemBlue))
@@ -363,25 +364,25 @@ struct MediaPreviewSheetView: View {
 
             VStack(spacing: 6) {
                 metadataRow(
-                    label: "Ukuran Asli",
+                    label: L10n.tr("preview.meta.size"),
                     value: "\(currentItem.formattedFileSize) (\(currentItem.formattedExactBytes))"
                 )
 
                 metadataRow(
-                    label: "Resolusi",
+                    label: L10n.tr("preview.meta.resolution"),
                     value: currentItem.formattedDimensions.isEmpty ? "—" : "\(currentItem.formattedDimensions) px"
                 )
 
                 if isVideoKind {
                     metadataRow(
-                        label: "Frame Rate",
+                        label: L10n.tr("preview.meta.fps"),
                         value: metadata?.formattedFrameRate ?? "—"
                     )
                 }
 
                 metadataRow(
-                    label: "Tanggal",
-                    value: currentItem.creationDate.map { Self.detailDateFormatter.string(from: $0) } ?? "Tidak diketahui"
+                    label: L10n.tr("preview.meta.date"),
+                    value: currentItem.creationDate.map { Self.detailDateFormatter.string(from: $0) } ?? L10n.tr("media.unknown")
                 )
             }
         }

@@ -13,15 +13,15 @@ enum ExplorerQuickPill: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .all:
-            return "Semua"
+            return L10n.tr("media.all")
         case .videos:
-            return "Video"
+            return L10n.tr("media.videos")
         case .photos:
-            return "Foto"
+            return L10n.tr("media.photos")
         case .screenshots:
-            return "Screenshot"
+            return L10n.tr("media.screenshots")
         case .over100MB:
-            return "> 100 MB"
+            return L10n.tr("size.over_100mb")
         }
     }
 
@@ -77,6 +77,9 @@ struct StickyFilterBarView: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(pill.title)
+                    .accessibilityValue(isSelected ? L10n.tr("a11y.selected") : L10n.tr("a11y.not_selected"))
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
 
                 Divider()
@@ -88,7 +91,7 @@ struct StickyFilterBarView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "slider.horizontal.3")
                             .font(.subheadline)
-                        Text("Filter")
+                        Text(L10n.tr("explorer.filter"))
                             .font(.subheadline.bold())
 
                         if hasSheetFiltersActive {
@@ -106,7 +109,7 @@ struct StickyFilterBarView: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(hasSheetFiltersActive ? "Filter (aktif)" : "Filter")
+                .accessibilityLabel(hasSheetFiltersActive ? L10n.tr("explorer.filter_active") : L10n.tr("explorer.filter"))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -130,7 +133,7 @@ struct StickyFilterBarView: View {
                     }
                 }
             } header: {
-                Text("Urutkan")
+                Text(L10n.tr("explorer.section.sort"))
             }
 
             Section {
@@ -146,7 +149,7 @@ struct StickyFilterBarView: View {
                     }
                 }
             } header: {
-                Text("Kelompokkan")
+                Text(L10n.tr("explorer.section.group"))
             }
         } label: {
             HStack(spacing: 4) {
@@ -163,30 +166,14 @@ struct StickyFilterBarView: View {
                     .fill(Color(UIColor.secondarySystemGroupedBackground))
             )
         }
-        .accessibilityLabel("Urutkan dan Kelompokkan")
+        .accessibilityLabel(L10n.tr("explorer.sort_group"))
     }
 
     private func localizedGroupingTitle(_ mode: TimeGroupingMode) -> String {
-        switch mode {
-        case .allDates:
-            return "Semua"
-        case .byMonth:
-            return "Per Bulan"
-        case .byDay:
-            return "Per Hari"
-        }
+        mode.title
     }
 
     private func localizedSortTitle(_ order: MediaSortOrder) -> String {
-        switch order {
-        case .largestFirst:
-            return "Terbesar"
-        case .smallestFirst:
-            return "Terkecil"
-        case .newestFirst:
-            return "Terbaru"
-        case .oldestFirst:
-            return "Terlama"
-        }
+        order.title
     }
 }

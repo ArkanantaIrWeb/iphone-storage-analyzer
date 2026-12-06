@@ -11,6 +11,7 @@ struct ReviewBasketSheetView: View {
 
     private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
+        formatter.locale = .current
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
         return formatter
@@ -33,18 +34,18 @@ struct ReviewBasketSheetView: View {
                 bottomDeleteFooter
             }
             .background(Color(UIColor.systemGroupedBackground).ignoresSafeArea())
-            .navigationTitle("Periksa Sebelum Hapus")
+            .navigationTitle(L10n.tr("basket.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Tutup") {
+                    Button(L10n.tr("action.close")) {
                         dismiss()
                     }
                 }
 
                 ToolbarItem(placement: .navigationBarTrailing) {
                     if viewModel.selectedCount > 0 {
-                        Button("Batal Semua") {
+                        Button(L10n.tr("action.deselect_all")) {
                             viewModel.clearSelection()
                         }
                         .foregroundColor(Color(UIColor.systemBlue))
@@ -84,7 +85,7 @@ struct ReviewBasketSheetView: View {
 
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
-                                    Label(item.kind.indonesianShortName, systemImage: item.kind.systemImageName)
+                                    Label(item.kind.displayName, systemImage: item.kind.systemImageName)
                                         .font(.system(size: 15, weight: .semibold))
                                         .foregroundColor(isChecked ? .primary : .secondary)
                                         .lineLimit(1)
@@ -121,9 +122,9 @@ struct ReviewBasketSheetView: View {
                     .buttonStyle(.plain)
                 }
             } header: {
-                Text("Urutan Terbesar · Ketuk untuk batal hapus")
+                Text(L10n.tr("basket.header"))
             } footer: {
-                Text("Aman: item yang dihapus masih tersimpan 30 hari di album 'Baru Dihapus' (Recently Deleted) pada aplikasi Foto.")
+                Text(L10n.tr("basket.footer"))
             }
         }
         .listStyle(.insetGrouped)
@@ -135,9 +136,9 @@ struct ReviewBasketSheetView: View {
             Image(systemName: "checkmark.circle")
                 .font(.system(size: 36, weight: .light))
                 .foregroundColor(.secondary)
-            Text("Belum Ada Item Dipilih")
+            Text(L10n.tr("basket.empty_title"))
                 .font(.system(size: 17, weight: .semibold))
-            Text("Pilih foto atau video dari galeri untuk diperiksa sebelum dihapus.")
+            Text(L10n.tr("basket.empty_sub"))
                 .font(.system(size: 14))
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
@@ -192,8 +193,8 @@ struct ReviewBasketSheetView: View {
 
     private var deleteButtonTitle: String {
         guard viewModel.selectedCount > 0 else {
-            return "Pilih Item untuk Dihapus"
+            return L10n.tr("basket.delete_disabled")
         }
-        return "Hapus \(viewModel.selectedCount) Item (Kosongkan \(viewModel.formattedSelectedSize))"
+        return L10n.format("basket.delete_cta", viewModel.selectedCount, viewModel.formattedSelectedSize)
     }
 }

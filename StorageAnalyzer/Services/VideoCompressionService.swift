@@ -13,15 +13,15 @@ enum VideoCompressionError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .assetNotFound:
-            return "Video asli tidak ditemukan di galeri."
+            return L10n.tr("compress.error.asset_not_found")
         case .avAssetUnavailable:
-            return "Tidak dapat memuat video dari galeri atau iCloud."
+            return L10n.tr("compress.error.avasset")
         case .exportSessionUnavailable:
-            return "Perangkat tidak mendukung preset kompresi video ini."
+            return L10n.tr("compress.error.session")
         case .exportFailed(let reason):
-            return reason.isEmpty ? "Gagal mengompres video." : reason
+            return reason.isEmpty ? L10n.tr("compress.error.export") : reason
         case .saveVerificationFailed:
-            return "Video hasil kompresi gagal diverifikasi di Galeri Foto."
+            return L10n.tr("compress.error.verify")
         }
     }
 }
@@ -64,7 +64,7 @@ final class VideoCompressionService: VideoCompressionServicing {
             continuation.yield(
                 VideoCompressionUpdate(
                     progress: 0.02,
-                    statusMessage: asset.isLocallyAvailableCompat ? "Menyiapkan video…" : "Mengunduh dari iCloud…",
+                    statusMessage: asset.isLocallyAvailableCompat ? L10n.tr("compress.preparing") : L10n.tr("compress.downloading_icloud"),
                     result: nil,
                     isCompleted: false
                 )
@@ -78,7 +78,7 @@ final class VideoCompressionService: VideoCompressionServicing {
                 continuation.yield(
                     VideoCompressionUpdate(
                         progress: min(0.20, progress * 0.20),
-                        statusMessage: "Mengunduh dari iCloud (\(Int((progress * 100).rounded()))%)…",
+                        statusMessage: L10n.format("compress.downloading_icloud_pct", Int((progress * 100).rounded())),
                         result: nil,
                         isCompleted: false
                     )
@@ -154,7 +154,7 @@ final class VideoCompressionService: VideoCompressionServicing {
                             continuation.yield(
                                 VideoCompressionUpdate(
                                     progress: min(0.92, max(0.20, mapped)),
-                                    statusMessage: "Mengompres video (\(Int((rawProgress * 100).rounded()))%)…",
+                                    statusMessage: L10n.format("compress.progress_pct", Int((rawProgress * 100).rounded())),
                                     result: nil,
                                     isCompleted: false
                                 )
@@ -176,7 +176,7 @@ final class VideoCompressionService: VideoCompressionServicing {
                                 }
 
                                 guard exportSession.status == .completed else {
-                                    let message = exportSession.error?.localizedDescription ?? "Gagal mengekspor video."
+                                    let message = exportSession.error?.localizedDescription ?? L10n.tr("compress.error.export")
                                     continuation.finish(throwing: VideoCompressionError.exportFailed(message))
                                     return
                                 }
@@ -184,7 +184,7 @@ final class VideoCompressionService: VideoCompressionServicing {
                                 continuation.yield(
                                     VideoCompressionUpdate(
                                         progress: 0.95,
-                                        statusMessage: "Menyimpan ke Galeri Foto dengan metadata asli…",
+                                        statusMessage: L10n.tr("compress.saving_metadata"),
                                         result: nil,
                                         isCompleted: false
                                     )
@@ -227,7 +227,7 @@ final class VideoCompressionService: VideoCompressionServicing {
                                     continuation.yield(
                                         VideoCompressionUpdate(
                                             progress: 1.0,
-                                            statusMessage: "Kompresi selesai!",
+                                            statusMessage: L10n.tr("compress.completed_status"),
                                             result: result,
                                             isCompleted: true
                                         )

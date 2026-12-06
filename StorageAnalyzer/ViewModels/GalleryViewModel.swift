@@ -35,7 +35,7 @@ enum GridDensity: Int, CaseIterable, Identifiable, Equatable {
     var id: Int { rawValue }
 
     var title: String {
-        "\(rawValue) Kolom"
+        L10n.format("density.columns", rawValue)
     }
 
     /// Adapts grid column count cleanly for iPhone compact width vs iPad regular width.
@@ -86,7 +86,7 @@ final class ScanProgressState: ObservableObject {
     @Published var totalCount: Int = 0
     @Published var scannedBytes: Int64 = 0
     @Published var localBytes: Int64 = 0
-    @Published var statusMessage: String = "Memeriksa galeri…"
+    @Published var statusMessage: String = L10n.tr("scan.checking")
     @Published var isBackgroundDeltaSync: Bool = false
 
     var formattedScannedSize: String {
@@ -100,7 +100,7 @@ final class ScanProgressState: ObservableObject {
         totalCount = 0
         scannedBytes = 0
         localBytes = 0
-        statusMessage = "Memeriksa galeri…"
+        statusMessage = L10n.tr("scan.checking")
         isBackgroundDeltaSync = false
     }
 }
@@ -111,7 +111,7 @@ final class SimilarScanProgressState: ObservableObject {
     @Published var isAnalyzing = false
     @Published var processedCount = 0
     @Published var totalCount = 0
-    @Published var statusMessage = "Siap memindai"
+    @Published var statusMessage = L10n.tr("scan.ready")
     @Published var errorMessage: String?
 
     var fraction: Double {
@@ -123,7 +123,7 @@ final class SimilarScanProgressState: ObservableObject {
         isAnalyzing = false
         processedCount = 0
         totalCount = 0
-        statusMessage = "Siap memindai"
+        statusMessage = L10n.tr("scan.ready")
         errorMessage = nil
     }
 }
@@ -133,7 +133,7 @@ final class SimilarScanProgressState: ObservableObject {
 final class VideoCompressionState: ObservableObject {
     @Published var isCompressing = false
     @Published var progress: Double = 0
-    @Published var statusMessage = "Siap dikompres"
+    @Published var statusMessage = L10n.tr("compress.ready_status")
     @Published var result: VideoCompressionResult?
     @Published var errorMessage: String?
     @Published var isDeletingOriginal = false
@@ -141,7 +141,7 @@ final class VideoCompressionState: ObservableObject {
     func reset() {
         isCompressing = false
         progress = 0
-        statusMessage = "Siap dikompres"
+        statusMessage = L10n.tr("compress.ready_status")
         result = nil
         errorMessage = nil
         isDeletingOriginal = false
@@ -176,6 +176,15 @@ final class GalleryViewModel: ObservableObject {
     @Published private(set) var filteredTotalBytes: Int64 = 0
     @Published private(set) var iCloudOnlyCount: Int = 0
     @Published private(set) var lifetimeFreedBytes: Int64
+    @Published private(set) var lastFreedBytes: Int64 = 0
+
+    var canShareLastAchievement: Bool {
+        lastFreedBytes > 50_000_000
+    }
+
+    var formattedLastFreedSize: String {
+        MediaSizeFormatter.string(fromByteCount: lastFreedBytes)
+    }
 
     // MARK: - Swipe Triage State
     @Published var activeSwipeSession: SwipeSessionFilter = .biggestVideos {
@@ -566,14 +575,14 @@ final class GalleryViewModel: ObservableObject {
         scanProgressState.phase = .scanning
 
         if runAsBackgroundDelta {
-            scanProgressState.statusMessage = "Menyinkronkan..."
+            scanProgressState.statusMessage = L10n.tr("scan.syncing")
         } else {
             scanProgressState.progress = 0.0
             scanProgressState.scannedCount = 0
             scanProgressState.totalCount = 0
             scanProgressState.scannedBytes = 0
             scanProgressState.localBytes = 0
-            scanProgressState.statusMessage = "Memeriksa galeri…"
+            scanProgressState.statusMessage = L10n.tr("scan.checking")
         }
 
         if !runAsBackgroundDelta {
@@ -797,7 +806,9 @@ final class GalleryViewModel: ObservableObject {
         similarProgressState.isAnalyzing = true
         similarProgressState.processedCount = 0
         similarProgressState.totalCount = SimilarClusteringEngine.eligibleSimilarityItems(from: items).count
-        similarProgressState.statusMessage = ignoreCache ? "Memindai ulang foto…" : "Memeriksa cache analisis…"
+        similarProgressState.statusMessage = ignoreCache
+            ? L10n.tr("similar.status.rescanning")
+            : L10n.tr("similar.status.checking_cache")
         similarProgressState.errorMessage = nil
 
         let snapshotItems = items
@@ -900,7 +911,7 @@ final class GalleryViewModel: ObservableObject {
         compressionState.reset()
         compressionState.isCompressing = true
         compressionState.progress = 0.01
-        compressionState.statusMessage = "Menyiapkan video…"
+        compressionState.statusMessage = L10n.tr("compress.preparing")
 
         let asset = resolveAsset(for: item)
         let task = Task { [weak self] in
@@ -1387,6 +1398,14 @@ final class GalleryViewModel: ObservableObject {
         }
     }
 
+    func clearAllCachesAndRescan() {
+        Haptics.selectionChanged()
+        photoService.clearCache()
+        similarAnalyzer.clearCache()
+        resetScanState()
+        startScan(forceRestart: true, ignoreCache: true, isBackgroundSync: false)
+    }
+
     private func resetScanState() {
         hasPendingExternalChange = false
         taskStore.cancelDebouncedRescan()
@@ -1411,6 +1430,7 @@ final class GalleryViewModel: ObservableObject {
         compressionState.reset()
         similarAnalysisResult = nil
         customBestShotByGroupID.removeAll()
+        lastFreedBytes = 0
         filteredTotalBytes = 0
         iCloudOnlyCount = 0
         selectedItemIDs.removeAll()
@@ -1595,11 +1615,13 @@ final class GalleryViewModel: ObservableObject {
     }
 
     private func showFreedToast(bytes: Int64) {
+        lastFreedBytes = bytes
         let formatted = MediaSizeFormatter.string(fromByteCount: bytes)
-        freedToastMessage = "Berhasil mengosongkan \(formatted)!"
+        freedToastMessage = L10n.format("toast.freed_space", formatted)
 
+        let durationNs: UInt64 = bytes > 50_000_000 ? 5_200_000_000 : 3_200_000_000
         let toastTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 3_200_000_000)
+            try? await Task.sleep(nanoseconds: durationNs)
             guard !Task.isCancelled else { return }
             self?.freedToastMessage = nil
         }

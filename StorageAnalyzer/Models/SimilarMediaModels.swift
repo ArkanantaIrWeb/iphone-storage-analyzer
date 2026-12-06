@@ -10,18 +10,18 @@ enum SimilaritySensitivity: String, CaseIterable, Identifiable, Equatable, Codab
     var title: String {
         switch self {
         case .strict:
-            return "Ketat / Identik"
+            return L10n.tr("similar.sensitivity.strict")
         case .similar:
-            return "Mirip"
+            return L10n.tr("similar.sensitivity.similar")
         }
     }
 
     var description: String {
         switch self {
         case .strict:
-            return "Hanya foto hampir identik & burst beruntun"
+            return L10n.tr("similar.sensitivity.strict_desc")
         case .similar:
-            return "Termasuk variasi sudut & ekspresi serupa"
+            return L10n.tr("similar.sensitivity.similar_desc")
         }
     }
 

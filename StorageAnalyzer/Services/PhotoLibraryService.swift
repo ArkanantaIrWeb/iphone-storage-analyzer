@@ -10,7 +10,7 @@ enum PhotoLibraryError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unauthorized:
-            return "Photo library access is required to analyze storage."
+            return L10n.tr("error.unauthorized")
         }
     }
 }
@@ -24,6 +24,7 @@ protocol PhotoLibraryServicing: AnyObject {
     func scanLibrary(ignoreCache: Bool) -> AsyncThrowingStream<LibraryScanSnapshot, Error>
     func observeLibraryChanges() -> AsyncStream<Void>
     func deleteAssets(_ assets: [PHAsset]) async throws
+    func clearCache()
     @MainActor func presentLimitedLibraryPicker()
 }
 
@@ -129,6 +130,10 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
         }
 
         metadataCache.removeRecords(for: deletedIDs)
+    }
+
+    func clearCache() {
+        metadataCache.clear()
     }
 
     func loadCachedItems() async -> [MediaItem] {
@@ -469,11 +474,11 @@ final class PhotoLibraryService: NSObject, PhotoLibraryServicing, PHPhotoLibrary
                 }
                 let statusMsg: String
                 if hasCachedBaseline {
-                    statusMsg = "Menyinkronkan..."
+                    statusMsg = L10n.tr("scan.syncing")
                 } else {
                     statusMsg = scannedCount <= videoCount
-                        ? "Memeriksa video besar…"
-                        : "Memeriksa foto & screenshot…"
+                        ? L10n.tr("scan.checking_videos")
+                        : L10n.tr("scan.checking_photos")
                 }
 
                 let snapshot = LibraryScanSnapshot(

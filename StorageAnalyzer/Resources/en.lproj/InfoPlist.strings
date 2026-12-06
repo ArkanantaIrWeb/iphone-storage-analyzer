@@ -1,0 +1,6 @@
+/*
+  InfoPlist.strings (English)
+  StorageAnalyzer
+*/
+
+"NSPhotoLibraryUsageDescription" = "Storage Analyzer inspects your photos and videos 100% on-device to calculate exact file sizes and help you free up space.";

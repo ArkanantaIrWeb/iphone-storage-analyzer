@@ -16,7 +16,7 @@ struct MediaSectionHeaderView: View {
                     .foregroundStyle(.primary)
 
                 HStack(spacing: 4) {
-                    Text("\(section.items.count) item")
+                    Text(L10n.format("format.item_count", section.items.count))
                         .font(.caption.monospacedDigit())
                     Text("·")
                     Text(section.formattedTotalSize)
@@ -29,7 +29,7 @@ struct MediaSectionHeaderView: View {
 
             if showSelectAll {
                 Button(action: onToggleSelectAll) {
-                    Text(isAllSelected ? "Batal Semua" : "Pilih Semua")
+                    Text(isAllSelected ? L10n.tr("action.deselect_all") : L10n.tr("action.select_all"))
                         .font(.subheadline.bold())
                         .foregroundStyle(.blue)
                 }
@@ -98,8 +98,13 @@ struct MediaGridCellView: View {
             .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.78), value: isSelected)
             .contentShape(Rectangle())
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(item.kind.indonesianShortName), \(item.formattedFileSize)")
-            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("\(item.kind.displayName), \(item.formattedFileSize)")
+            .accessibilityValue(
+                isSelected
+                    ? L10n.tr("a11y.selected")
+                    : (item.isLocallyAvailable ? L10n.tr("location.on_iphone") : L10n.tr("location.icloud"))
+            )
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
             .onTapGesture(perform: onTap)
             .onLongPressGesture(minimumDuration: 0.32, perform: onLongPress)
     }
@@ -140,6 +145,7 @@ struct MediaDetailedRowView: View {
 
     private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
+        formatter.locale = .current
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
         return formatter
@@ -164,7 +170,7 @@ struct MediaDetailedRowView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Label(item.kind.indonesianShortName, systemImage: item.kind.systemImageName)
+                    Label(item.kind.displayName, systemImage: item.kind.systemImageName)
                         .font(.subheadline.bold())
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -201,7 +207,7 @@ struct MediaDetailedRowView: View {
                     Spacer()
 
                     Label(
-                        item.isLocallyAvailable ? "Di iPhone" : "iCloud",
+                        item.isLocallyAvailable ? L10n.tr("location.on_iphone") : L10n.tr("location.icloud"),
                         systemImage: item.isLocallyAvailable ? "iphone" : "icloud"
                     )
                     .font(.caption)

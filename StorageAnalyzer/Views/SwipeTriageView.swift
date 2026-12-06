@@ -67,13 +67,13 @@ struct SwipeTriageView: View {
         .padding(.bottom, 10)
         .selectionFloatingChrome(viewModel: viewModel, showsFloatingBar: false)
         .background(Color(UIColor.systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle("Swipe")
+        .navigationTitle(L10n.tr("tab.swipe"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Menu {
                     if !viewModel.allMonthsBySize.isEmpty {
-                        Menu("Pilih Bulan") {
+                        Menu(L10n.tr("swipe.session.choose_month")) {
                             ForEach(viewModel.allMonthsBySize) { month in
                                 Button {
                                     viewModel.selectSwipeSession(.month(month))
@@ -88,11 +88,11 @@ struct SwipeTriageView: View {
                         Button(role: .destructive) {
                             viewModel.resetActiveSwipeSession()
                         } label: {
-                            Label("Ulangi Sesi Ini", systemImage: "arrow.counterclockwise")
+                            Label(L10n.tr("swipe.session.restart"), systemImage: "arrow.counterclockwise")
                         }
                     }
                 } label: {
-                    Label("Sesi", systemImage: "ellipsis.circle")
+                    Label(L10n.tr("swipe.session.options"), systemImage: "ellipsis.circle")
                         .labelStyle(.iconOnly)
                 }
             }
@@ -119,7 +119,7 @@ struct SwipeTriageView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 sessionPillButton(
-                    title: "Video Terbesar",
+                    title: L10n.tr("swipe.session.biggest_videos"),
                     systemImage: "video.fill",
                     isSelected: viewModel.activeSwipeSession == .biggestVideos
                 ) {
@@ -129,7 +129,7 @@ struct SwipeTriageView: View {
                 heaviestMonthHeaderChip
 
                 sessionPillButton(
-                    title: "Screenshot",
+                    title: L10n.tr("swipe.session.screenshots"),
                     systemImage: "camera.viewfinder",
                     isSelected: viewModel.activeSwipeSession == .screenshots
                 ) {
@@ -137,7 +137,7 @@ struct SwipeTriageView: View {
                 }
 
                 sessionPillButton(
-                    title: "Hari Ini Tahun Lalu",
+                    title: L10n.tr("swipe.session.on_this_day_short"),
                     systemImage: "clock.arrow.circlepath",
                     isSelected: isOnThisDayActive
                 ) {
@@ -145,7 +145,7 @@ struct SwipeTriageView: View {
                 }
 
                 sessionPillButton(
-                    title: "Semua Media",
+                    title: L10n.tr("swipe.session.all_media"),
                     systemImage: "rectangle.stack.fill",
                     isSelected: viewModel.activeSwipeSession == .allMedia
                 ) {
@@ -222,6 +222,7 @@ struct SwipeTriageView: View {
             )
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func sessionChipLabel(
@@ -261,7 +262,7 @@ struct SwipeTriageView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
 
-                Text("\(viewModel.formattedSelectedSize) siap dihapus")
+                Text(L10n.format("swipe.progress.ready_to_delete", viewModel.formattedSelectedSize))
                     .font(.footnote.bold().monospacedDigit())
                     .foregroundStyle(viewModel.selectedCount > 0 ? Color.red : Color.secondary)
 
@@ -290,13 +291,13 @@ struct SwipeTriageView: View {
                             .background(Circle().fill(Color.red))
                             .shadow(color: Color.red.opacity(0.24), radius: 8, x: 0, y: 4)
 
-                        Text("Hapus")
+                        Text(L10n.tr("swipe.dock.delete"))
                             .font(.caption2.bold())
                             .foregroundStyle(.secondary)
                     }
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Masukkan Keranjang Hapus")
+                .accessibilityLabel(L10n.tr("swipe.dock.delete_a11y"))
 
                 Button {
                     performUndo()
@@ -311,14 +312,14 @@ struct SwipeTriageView: View {
                                     .fill(Color(UIColor.secondarySystemGroupedBackground))
                             )
 
-                        Text("Urungkan")
+                        Text(L10n.tr("swipe.dock.undo"))
                             .font(.caption2.bold())
                             .foregroundStyle(viewModel.swipeCanUndo ? Color.secondary : Color(UIColor.tertiaryLabel))
                     }
                 }
                 .buttonStyle(.plain)
                 .disabled(!viewModel.swipeCanUndo)
-                .accessibilityLabel("Urungkan Geseran Terakhir")
+                .accessibilityLabel(L10n.tr("swipe.dock.undo_a11y"))
 
                 Button {
                     performSwipeCommit(for: item, markForDeletion: false)
@@ -331,13 +332,13 @@ struct SwipeTriageView: View {
                             .background(Circle().fill(Color.green))
                             .shadow(color: Color.green.opacity(0.24), radius: 8, x: 0, y: 4)
 
-                        Text("Simpan")
+                        Text(L10n.tr("swipe.dock.keep"))
                             .font(.caption2.bold())
                             .foregroundStyle(.secondary)
                     }
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Simpan Item")
+                .accessibilityLabel(L10n.tr("swipe.dock.keep_a11y"))
             }
 
             if viewModel.selectedCount > 0 {
@@ -356,7 +357,7 @@ struct SwipeTriageView: View {
             HStack(spacing: 8) {
                 Image(systemName: "trash.circle.fill")
                     .font(.body.bold())
-                Text("Tinjau Keranjang (\(viewModel.selectedCount) • \(viewModel.formattedSelectedSize))")
+                Text(L10n.format("swipe.dock.review_basket", viewModel.selectedCount, viewModel.formattedSelectedSize))
                     .font(.subheadline.bold().monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
@@ -384,11 +385,11 @@ struct SwipeTriageView: View {
                         .font(.system(size: 56))
                         .foregroundStyle(.green)
 
-                    Text("Sesi Selesai!")
+                    Text(L10n.tr("swipe.complete.title"))
                         .font(.title2.bold())
                         .foregroundStyle(.primary)
 
-                    Text("Semua \(totalInSession) item pada \(viewModel.activeSwipeSession.title) sudah selesai ditinjau.")
+                    Text(L10n.format("swipe.complete.subtitle", totalInSession, viewModel.activeSwipeSession.title))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -399,8 +400,8 @@ struct SwipeTriageView: View {
                     summaryMetricRow(
                         icon: "checkmark.circle",
                         iconColor: .blue,
-                        title: "Item Ditinjau",
-                        value: "\(totalInSession) item"
+                        title: L10n.tr("swipe.complete.reviewed"),
+                        value: L10n.format("format.item_count", totalInSession)
                     )
 
                     Divider().padding(.leading, 44)
@@ -408,8 +409,10 @@ struct SwipeTriageView: View {
                     summaryMetricRow(
                         icon: "trash",
                         iconColor: .red,
-                        title: "Siap Dihapus (Sesi Ini)",
-                        value: queued.count > 0 ? "\(queued.count) item • \(queuedSizeText)" : "0 item"
+                        title: L10n.tr("swipe.complete.queued"),
+                        value: queued.count > 0
+                            ? "\(L10n.format("format.item_count", queued.count)) • \(queuedSizeText)"
+                            : L10n.format("format.item_count", 0)
                     )
 
                     if viewModel.swipeSessionFreedBytes > 0 {
@@ -418,7 +421,7 @@ struct SwipeTriageView: View {
                         summaryMetricRow(
                             icon: "sparkles",
                             iconColor: .green,
-                            title: "Sudah Dihapus Sesi Ini",
+                            title: L10n.tr("swipe.complete.freed"),
                             value: viewModel.formattedSwipeSessionFreedSize
                         )
                     }
@@ -436,7 +439,7 @@ struct SwipeTriageView: View {
                             viewModel.openSwipeForMonth(nextMonth)
                         } label: {
                             HStack(spacing: 6) {
-                                Text("Lanjut ke \(nextMonth.title) • \(nextMonth.formattedSize)")
+                                Text(L10n.format("swipe.complete.next_month", nextMonth.title, nextMonth.formattedSize))
                                     .font(.subheadline.bold().monospacedDigit())
                                 Image(systemName: "arrow.right")
                                     .font(.caption.bold())
@@ -452,14 +455,14 @@ struct SwipeTriageView: View {
 
                     HStack(spacing: 20) {
                         if viewModel.swipeCanUndo {
-                            Button("Urungkan Terakhir") {
+                            Button(L10n.tr("swipe.complete.undo_last")) {
                                 performUndo()
                             }
                             .font(.subheadline.bold())
                             .foregroundStyle(.secondary)
                         }
 
-                        Button("Tinjau Ulang Sesi Ini") {
+                        Button(L10n.tr("swipe.complete.restart_session")) {
                             viewModel.resetActiveSwipeSession()
                         }
                         .font(.subheadline.bold())
@@ -520,7 +523,7 @@ struct SwipeTriageView: View {
                 .padding(.horizontal, 34)
 
             if !viewModel.items.isEmpty && viewModel.activeSwipeSession != .allMedia {
-                Button("Buka Semua Media") {
+                Button(L10n.tr("swipe.empty.open_all")) {
                     viewModel.selectSwipeSession(.allMedia)
                 }
                 .font(.subheadline.bold())
@@ -547,27 +550,27 @@ struct SwipeTriageView: View {
 
     private var emptyStateTitle: String {
         if viewModel.items.isEmpty {
-            return "Belum Ada Media"
+            return L10n.tr("swipe.empty.no_media")
         }
         switch viewModel.activeSwipeSession {
         case .biggestVideos:
-            return "Tidak Ada Video > 50 MB"
+            return L10n.tr("swipe.empty.no_big_videos")
         case .screenshots:
-            return "Tidak Ada Screenshot"
+            return L10n.tr("swipe.empty.no_screenshots")
         case .onThisDay:
-            return "Belum Ada Memori Hari Ini"
+            return L10n.tr("swipe.empty.no_on_this_day")
         case .month(let summary):
-            return "Tidak Ada Media di \(summary.title)"
+            return L10n.format("swipe.empty.no_month_media", summary.title)
         case .allMedia:
-            return "Galeri Kosong"
+            return L10n.tr("swipe.empty.library")
         }
     }
 
     private var emptyStateSubtitle: String {
         if viewModel.items.isEmpty {
-            return "Pindai galeri terlebih dahulu untuk mulai meninjau foto dan video."
+            return L10n.tr("swipe.empty.scan_hint")
         }
-        return "Pilih kategori lain di atas untuk mulai membersihkan ruang penyimpanan."
+        return L10n.tr("swipe.empty.switch_hint")
     }
 
     // MARK: - Actions

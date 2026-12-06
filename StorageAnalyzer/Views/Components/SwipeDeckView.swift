@@ -195,6 +195,7 @@ struct SwipeDeckView: View {
 
     private static let cardDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
+        formatter.locale = .current
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
         return formatter
@@ -485,7 +486,9 @@ private struct SwipeCardSurfaceView: View {
             .shadow(color: Color.black.opacity(isActiveCard ? 0.14 : 0.06), radius: isActiveCard ? 16 : 8, x: 0, y: 6)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(item.kind.indonesianShortName), \(item.formattedFileSize)")
+        .accessibilityLabel("\(item.kind.displayName), \(item.formattedFileSize)")
+        .accessibilityValue(item.isLocallyAvailable ? L10n.tr("location.on_iphone") : L10n.tr("location.icloud"))
+        .accessibilityHint(L10n.tr("a11y.swipe_card_hint"))
     }
 
     @ViewBuilder
@@ -495,7 +498,7 @@ private struct SwipeCardSurfaceView: View {
                 Color.red.opacity(0.32 * swipeStrength)
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
 
-                Label("HAPUS", systemImage: "trash.fill")
+                Label(L10n.tr("swipe.badge.delete"), systemImage: "trash.fill")
                     .font(.headline.bold())
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)
@@ -509,7 +512,7 @@ private struct SwipeCardSurfaceView: View {
                 Color.green.opacity(0.28 * swipeStrength)
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
 
-                Label("SIMPAN", systemImage: "checkmark")
+                Label(L10n.tr("swipe.badge.keep"), systemImage: "checkmark")
                     .font(.headline.bold())
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)
@@ -529,8 +532,12 @@ private struct SwipeCardSurfaceView: View {
                         HStack(spacing: 5) {
                             Image(systemName: controller.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                                 .font(.caption.bold())
-                            Text(controller.isPlaying ? (controller.isMuted ? "Bisu" : "Suara") : "Dijeda")
-                                .font(.caption.bold())
+                            Text(
+                                controller.isPlaying
+                                    ? (controller.isMuted ? L10n.tr("swipe.video.muted") : L10n.tr("swipe.video.sound"))
+                                    : L10n.tr("swipe.video.paused")
+                            )
+                            .font(.caption.bold())
                         }
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10)
@@ -539,12 +546,14 @@ private struct SwipeCardSurfaceView: View {
                         .clipShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(controller.isMuted ? "Nyalakan Suara" : "Bisukan Video")
+                    .accessibilityLabel(
+                        controller.isMuted ? L10n.tr("swipe.video.unmute_a11y") : L10n.tr("swipe.video.mute_a11y")
+                    )
                 } else {
                     HStack(spacing: 5) {
                         Image(systemName: "play.fill")
                             .font(.caption2.bold())
-                        Text("Ketuk untuk putar")
+                        Text(L10n.tr("swipe.video.tap_to_play"))
                             .font(.caption.bold())
                     }
                     .foregroundStyle(.white)
@@ -567,7 +576,7 @@ private struct SwipeCardSurfaceView: View {
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Buka Pratinjau Penuh")
+                .accessibilityLabel(L10n.tr("preview.a11y.open_full"))
             }
         }
     }
@@ -610,7 +619,7 @@ private struct SwipeCardSurfaceView: View {
                 HStack(spacing: 4) {
                     Image(systemName: item.isLocallyAvailable ? "iphone" : "icloud")
                         .font(.caption2.bold())
-                    Text(item.isLocallyAvailable ? "Di iPhone" : "iCloud")
+                    Text(item.isLocallyAvailable ? L10n.tr("location.on_iphone") : L10n.tr("location.icloud"))
                         .font(.caption.bold())
                 }
                 .foregroundStyle(.white)
@@ -626,7 +635,7 @@ private struct SwipeCardSurfaceView: View {
                 HStack(spacing: 4) {
                     Image(systemName: item.kind.systemImageName)
                         .font(.caption2.bold())
-                    Text(item.kind.indonesianShortName)
+                    Text(item.kind.displayName)
                         .font(.caption.bold())
                 }
                 .foregroundStyle(.white.opacity(0.95))

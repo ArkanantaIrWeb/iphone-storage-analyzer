@@ -11,11 +11,11 @@ enum TimeGroupingMode: String, CaseIterable, Identifiable, Equatable {
     var title: String {
         switch self {
         case .allDates:
-            return "All Dates"
+            return L10n.tr("time.all_dates")
         case .byMonth:
-            return "By Month"
+            return L10n.tr("time.by_month")
         case .byDay:
-            return "By Day"
+            return L10n.tr("time.by_day")
         }
     }
 }
@@ -47,7 +47,8 @@ struct DateRangeFilter: Equatable, Hashable {
 
     private static let shortFormatter: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.dateFormat = "MMM d"
+        formatter.locale = .current
+        formatter.setLocalizedDateFormatFromTemplate("MMMd")
         return formatter
     }()
 }
@@ -83,27 +84,27 @@ enum SizeFilter: Equatable, Hashable {
     var chipTitle: String {
         switch self {
         case .all:
-            return "All Sizes"
+            return L10n.tr("size.all")
         case .over10MB:
-            return "> 10 MB"
+            return L10n.tr("size.over_10mb")
         case .over50MB:
-            return "> 50 MB"
+            return L10n.tr("size.over_50mb")
         case .over100MB:
-            return "> 100 MB"
+            return L10n.tr("size.over_100mb")
         case .over500MB:
-            return "> 500 MB"
+            return L10n.tr("size.over_500mb")
         case .over1GB:
-            return "> 1 GB"
+            return L10n.tr("size.over_1gb")
         case .custom(let minMB, let maxMB):
             switch (minMB, maxMB) {
             case let (min?, max?):
-                return "\(Self.formatMB(min))–\(Self.formatMB(max)) MB"
+                return L10n.format("size.range_mb", Self.formatMB(min), Self.formatMB(max))
             case let (min?, nil):
-                return "> \(Self.formatMB(min)) MB"
+                return L10n.format("size.min_mb", Self.formatMB(min))
             case let (nil, max?):
-                return "< \(Self.formatMB(max)) MB"
+                return L10n.format("size.max_mb", Self.formatMB(max))
             case (nil, nil):
-                return "Custom Size"
+                return L10n.tr("size.custom")
             }
         }
     }
@@ -158,19 +159,19 @@ enum MediaTypeFilter: String, CaseIterable, Identifiable, Equatable {
     var title: String {
         switch self {
         case .all:
-            return "Semua"
+            return L10n.tr("media.all")
         case .videos:
-            return "Video"
+            return L10n.tr("media.videos")
         case .photos:
-            return "Foto"
+            return L10n.tr("media.photos")
         case .screenshots:
-            return "Screenshot"
+            return L10n.tr("media.screenshots")
         case .screenRecordings:
-            return "Rekam Layar"
+            return L10n.tr("media.screen_recordings")
         case .screenshotsAndRecordings:
-            return "Screenshot & Rekam"
+            return L10n.tr("media.screenshots_and_recordings")
         case .livePhotos:
-            return "Live Photo"
+            return L10n.tr("media.live_photos")
         }
     }
 
@@ -223,9 +224,9 @@ enum StorageLocationFilter: String, CaseIterable, Identifiable, Equatable {
     var title: String {
         switch self {
         case .includeICloud:
-            return "Include iCloud"
+            return L10n.tr("storage.include_icloud")
         case .localOnly:
-            return "Local Only"
+            return L10n.tr("storage.local_only")
         }
     }
 
@@ -260,18 +261,18 @@ enum MediaSortOrder: String, CaseIterable, Identifiable, Equatable {
     var title: String {
         switch self {
         case .largestFirst:
-            return "Largest First"
+            return L10n.tr("sort.largest")
         case .smallestFirst:
-            return "Smallest First"
+            return L10n.tr("sort.smallest")
         case .newestFirst:
-            return "Newest First"
+            return L10n.tr("sort.newest")
         case .oldestFirst:
-            return "Oldest First"
+            return L10n.tr("sort.oldest")
         }
     }
 }
 
-/// Switches between 3-column thumbnail grid and detailed metadata list.
+/// Switches between thumbnail grid and detailed metadata list.
 enum GalleryDisplayMode: String, CaseIterable, Identifiable, Equatable {
     case grid
     case list
@@ -281,9 +282,9 @@ enum GalleryDisplayMode: String, CaseIterable, Identifiable, Equatable {
     var title: String {
         switch self {
         case .grid:
-            return "Grid"
+            return L10n.tr("display.grid")
         case .list:
-            return "List"
+            return L10n.tr("display.list")
         }
     }
 
@@ -442,7 +443,7 @@ struct FilterCriteria: Equatable {
             return [
                 MediaSection(
                     id: "all",
-                    title: "All Media",
+                    title: L10n.tr("media.all_media"),
                     items: sortedItems,
                     totalBytes: total
                 )
@@ -488,7 +489,7 @@ struct FilterCriteria: Equatable {
                 title = Self.dayFormatter.string(from: keyDate)
                 idPrefix = "day"
             case .allDates:
-                title = "All Media"
+                title = L10n.tr("media.all_media")
                 idPrefix = "all"
             }
             return MediaSection(
@@ -504,7 +505,7 @@ struct FilterCriteria: Equatable {
             sections.append(
                 MediaSection(
                     id: "unknown-date",
-                    title: "Unknown Date",
+                    title: L10n.tr("media.unknown_date"),
                     items: unknownDateItems,
                     totalBytes: totalBytes
                 )
@@ -646,12 +647,14 @@ struct FilterCriteria: Equatable {
 
     private static let monthFormatter: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.dateFormat = "MMMM yyyy"
+        formatter.locale = .current
+        formatter.setLocalizedDateFormatFromTemplate("MMMM yyyy")
         return formatter
     }()
 
     private static let dayFormatter: DateFormatter = {
         let formatter = DateFormatter()
+        formatter.locale = .current
         formatter.dateStyle = .long
         formatter.timeStyle = .none
         return formatter

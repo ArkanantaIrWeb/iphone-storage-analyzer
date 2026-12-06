@@ -1,0 +1,6 @@
+/*
+  InfoPlist.strings (Indonesian)
+  StorageAnalyzer
+*/
+
+"NSPhotoLibraryUsageDescription" = "Storage Analyzer memeriksa foto dan video langsung di perangkat Anda untuk menghitung ukuran file sebenarnya dan membantu melegakan ruang penyimpanan.";

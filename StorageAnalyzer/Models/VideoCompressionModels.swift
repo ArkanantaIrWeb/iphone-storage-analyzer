@@ -12,33 +12,33 @@ enum VideoCompressionPreset: String, CaseIterable, Identifiable, Equatable {
     var title: String {
         switch self {
         case .maxSavings720p:
-            return "Hemat Maksimal"
+            return L10n.tr("compress.preset.compact.title")
         case .balanced1080p:
-            return "Seimbang (Disarankan)"
+            return L10n.tr("compress.preset.balanced.title")
         case .highQualityHEVC:
-            return "Kualitas Tinggi"
+            return L10n.tr("compress.preset.high.title")
         }
     }
 
     var badgeText: String {
         switch self {
         case .maxSavings720p:
-            return "720p HEVC"
+            return L10n.tr("compress.preset.compact.badge")
         case .balanced1080p:
-            return "1080p HEVC"
+            return L10n.tr("compress.preset.balanced.badge")
         case .highQualityHEVC:
-            return "HEVC Asli"
+            return L10n.tr("compress.preset.high.badge")
         }
     }
 
     var description: String {
         switch self {
         case .maxSavings720p:
-            return "Resolusi 720p HEVC · Ideal untuk klip santai & WhatsApp."
+            return L10n.tr("compress.preset.compact.desc")
         case .balanced1080p:
-            return "Resolusi 1080p HEVC · Kualitas tajam, rata-rata 50–75% lebih hemat."
+            return L10n.tr("compress.preset.balanced.desc")
         case .highQualityHEVC:
-            return "HEVC bitrate tinggi · Pertahankan detail sambil memangkas file H.264/ProRes."
+            return L10n.tr("compress.preset.high.desc")
         }
     }
 
@@ -145,6 +145,6 @@ struct VideoCompressionResult: Equatable {
     }
 
     var comparisonSummary: String {
-        "\(formattedOriginalSize) → \(formattedCompressedSize) • Hemat \(formattedSavedSize)"
+        L10n.format("compress.comparison", formattedOriginalSize, formattedCompressedSize, formattedSavedSize)
     }
 }

@@ -19,6 +19,7 @@ struct SimilarPhotosView: View {
 
     private static let groupDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
+        formatter.locale = .current
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
         return formatter
@@ -52,7 +53,7 @@ struct SimilarPhotosView: View {
         }
         .listStyle(.insetGrouped)
         .selectionFloatingChrome(viewModel: viewModel)
-        .navigationTitle("Foto Mirip & Buram")
+        .navigationTitle(L10n.tr("similar.title"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
@@ -80,10 +81,10 @@ struct SimilarPhotosView: View {
 
     private var controlsSection: some View {
         Section {
-            Picker("Mode Deteksi", selection: $selectedMode) {
-                Text("Foto Mirip (\(similarGroups.count))")
+            Picker(L10n.tr("similar.title"), selection: $selectedMode) {
+                Text(L10n.format("similar.mode.similar", similarGroups.count))
                     .tag(SimilarDetectorTab.similar)
-                Text("Foto Buram (\(blurryItems.count))")
+                Text(L10n.format("similar.mode.blurry", blurryItems.count))
                     .tag(SimilarDetectorTab.blurry)
             }
             .pickerStyle(.segmented)
@@ -92,7 +93,7 @@ struct SimilarPhotosView: View {
             if selectedMode == .similar {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("Tingkat Kemiripan")
+                        Text(L10n.tr("similar.sensitivity.title"))
                             .font(.subheadline)
                             .foregroundStyle(.primary)
 
@@ -103,7 +104,7 @@ struct SimilarPhotosView: View {
                             .foregroundStyle(.blue)
                     }
 
-                    Picker("Tingkat Kemiripan", selection: $viewModel.similaritySensitivity) {
+                    Picker(L10n.tr("similar.sensitivity.title"), selection: $viewModel.similaritySensitivity) {
                         ForEach(SimilaritySensitivity.allCases) { sensitivity in
                             Text(sensitivity.title).tag(sensitivity)
                         }
@@ -136,12 +137,18 @@ struct SimilarPhotosView: View {
                             .foregroundStyle(.blue)
 
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Pilih Semua Duplikat (Sisakan Terbaik)")
+                            Text(L10n.tr("similar.select_all_duplicates"))
                                 .font(.subheadline.bold())
                                 .foregroundStyle(.primary)
-                            Text("\(preview.count) foto akan ditandai · Hemat \(MediaSizeFormatter.string(fromByteCount: preview.bytes))")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                            Text(
+                                L10n.format(
+                                    "similar.select_all_duplicates_sub",
+                                    preview.count,
+                                    MediaSizeFormatter.string(fromByteCount: preview.bytes)
+                                )
+                            )
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
                         }
 
                         Spacer()
@@ -150,7 +157,7 @@ struct SimilarPhotosView: View {
                 }
                 .buttonStyle(.plain)
             } footer: {
-                Text("Ketuk foto mana saja di baris perbandingan untuk menukar pilihan Terbaik, atau ketuk tombol centang untuk memilih hapus.")
+                Text(L10n.tr("similar.footer_tip"))
             }
 
             ForEach(similarGroups) { group in
@@ -161,17 +168,17 @@ struct SimilarPhotosView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(alignment: .firstTextBaseline) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(group.averageDate.map { Self.groupDateFormatter.string(from: $0) } ?? "Tanggal Tidak Diketahui")
+                                Text(group.averageDate.map { Self.groupDateFormatter.string(from: $0) } ?? L10n.tr("media.unknown_date"))
                                     .font(.subheadline.bold())
                                     .foregroundStyle(.primary)
-                                Text("\(group.items.count) foto mirip")
+                                Text(L10n.format("similar.group_count", group.items.count))
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
 
                             Spacer()
 
-                            Text("Hemat \(MediaSizeFormatter.string(fromByteCount: reclaimable))")
+                            Text(L10n.format("similar.save_amount", MediaSizeFormatter.string(fromByteCount: reclaimable)))
                                 .font(.caption.bold().monospacedDigit())
                                 .foregroundStyle(.blue)
                         }
@@ -211,14 +218,14 @@ struct SimilarPhotosView: View {
                         .font(.system(size: 36))
                         .foregroundStyle(.secondary)
 
-                    Text("Tidak Ada Foto Duplikat")
+                    Text(L10n.tr("similar.empty.title"))
                         .font(.headline)
                         .foregroundStyle(.primary)
 
                     Text(
                         viewModel.similaritySensitivity == .strict
-                            ? "Tidak ada foto identik beruntun. Coba ubah sensitivitas ke \"Mirip\" atau pindai ulang."
-                            : "Galeri Anda terlihat rapi tanpa foto mirip berulang."
+                            ? L10n.tr("similar.empty.strict")
+                            : L10n.tr("similar.empty.similar")
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -249,12 +256,17 @@ struct SimilarPhotosView: View {
                             .foregroundStyle(.orange)
 
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Pilih Semua Foto Buram (\(blurryItems.count))")
+                            Text(L10n.format("similar.blurry.select_all", blurryItems.count))
                                 .font(.subheadline.bold().monospacedDigit())
                                 .foregroundStyle(.primary)
-                            Text("Hemat \(MediaSizeFormatter.string(fromByteCount: blurryBytes)) · Masuk ke keranjang hapus")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                            Text(
+                                L10n.format(
+                                    "similar.blurry.select_all_sub",
+                                    MediaSizeFormatter.string(fromByteCount: blurryBytes)
+                                )
+                            )
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
                         }
 
                         Spacer()
@@ -263,7 +275,7 @@ struct SimilarPhotosView: View {
                 }
                 .buttonStyle(.plain)
             } footer: {
-                Text("Ketuk foto buram di bawah untuk memilih/membatalkan hapus, atau tahan untuk pratinjau penuh.")
+                Text(L10n.tr("similar.blurry.footer"))
             }
 
             Section {
@@ -292,11 +304,11 @@ struct SimilarPhotosView: View {
                         .font(.system(size: 36))
                         .foregroundStyle(.green)
 
-                    Text("Tidak Ada Foto Buram Terdeteksi")
+                    Text(L10n.tr("similar.blurry.empty_title"))
                         .font(.headline)
                         .foregroundStyle(.primary)
 
-                    Text("Semua foto kamera di iPhone Anda memiliki ketajaman yang baik.")
+                    Text(L10n.tr("similar.blurry.empty_sub"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -326,7 +338,7 @@ private struct SimilarProgressBannerSection: View {
 
                         Spacer()
 
-                        Button("Batal", action: onCancel)
+                        Button(L10n.tr("action.cancel"), action: onCancel)
                             .font(.caption.bold())
                             .foregroundStyle(.red)
                     }
@@ -345,7 +357,7 @@ private struct SimilarProgressBannerSection: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button("Coba Lagi", action: onRetry)
+                    Button(L10n.tr("action.retry"), action: onRetry)
                         .font(.caption.bold())
                 }
             }
@@ -387,7 +399,7 @@ private struct SimilarComparisonTileView: View {
             VStack {
                 HStack(spacing: 4) {
                     if isBestShot {
-                        Text("Terbaik")
+                        Text(L10n.tr("similar.best_badge"))
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 6)
@@ -408,7 +420,7 @@ private struct SimilarComparisonTileView: View {
                             )
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(isQueuedForDeletion ? "Batalkan pilih hapus" : "Tandai hapus")
+                    .accessibilityLabel(isQueuedForDeletion ? L10n.tr("similar.unmark_delete") : L10n.tr("similar.mark_delete"))
                 }
                 .padding(6)
 
@@ -458,25 +470,32 @@ private struct SimilarComparisonTileView: View {
         .contextMenu {
             if !isBestShot {
                 Button(action: onSwapBest) {
-                    Label("Jadikan Terbaik", systemImage: "star.fill")
+                    Label(L10n.tr("similar.make_best"), systemImage: "star.fill")
                 }
             }
 
             Button(action: onToggleDelete) {
                 Label(
-                    isQueuedForDeletion ? "Batalkan Tanda Hapus" : "Tandai Untuk Dihapus",
+                    isQueuedForDeletion ? L10n.tr("similar.unmark_delete") : L10n.tr("similar.mark_delete"),
                     systemImage: isQueuedForDeletion ? "minus.circle" : "trash"
                 )
             }
 
             Button(action: onOpenPreview) {
-                Label("Pratinjau Penuh", systemImage: "arrow.up.left.and.arrow.down.right")
+                Label(L10n.tr("similar.full_preview"), systemImage: "arrow.up.left.and.arrow.down.right")
             }
 
             if let sharpness = sharpnessScore {
-                Text("Skor Ketajaman: \(Int(sharpness.rounded()))")
+                Text(L10n.format("similar.sharpness_score", Int(sharpness.rounded())))
             }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(item.kind.displayName), \(item.formattedFileSize)")
+        .accessibilityValue(
+            isBestShot
+                ? L10n.tr("a11y.best_shot")
+                : (isQueuedForDeletion ? L10n.tr("a11y.queued_for_deletion") : L10n.tr("a11y.not_selected"))
+        )
     }
 }
 
@@ -526,16 +545,20 @@ private struct BlurryPhotoGridTileView: View {
                     .padding(5)
             }
             .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(item.kind.displayName), \(item.formattedFileSize)")
+            .accessibilityValue(isSelected ? L10n.tr("a11y.selected") : L10n.tr("a11y.not_selected"))
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
             .onTapGesture(perform: onTapToggle)
             .contextMenu {
                 Button(action: onTapToggle) {
                     Label(
-                        isSelected ? "Batalkan Tanda Hapus" : "Tandai Untuk Dihapus",
+                        isSelected ? L10n.tr("similar.unmark_delete") : L10n.tr("similar.mark_delete"),
                         systemImage: isSelected ? "minus.circle" : "trash"
                     )
                 }
                 Button(action: onOpenPreview) {
-                    Label("Pratinjau Penuh", systemImage: "arrow.up.left.and.arrow.down.right")
+                    Label(L10n.tr("similar.full_preview"), systemImage: "arrow.up.left.and.arrow.down.right")
                 }
             }
         }
@@ -551,12 +574,12 @@ private struct SimilarScanToolbarButton: View {
     var body: some View {
         if progressState.isAnalyzing {
             Button(action: onCancel) {
-                Label("Batalkan", systemImage: "xmark.circle")
+                Label(L10n.tr("action.cancel"), systemImage: "xmark.circle")
                     .labelStyle(.iconOnly)
             }
         } else {
             Button(action: onRescan) {
-                Label("Pindai Ulang", systemImage: "arrow.clockwise")
+                Label(L10n.tr("similar.rescan"), systemImage: "arrow.clockwise")
                     .labelStyle(.iconOnly)
             }
         }

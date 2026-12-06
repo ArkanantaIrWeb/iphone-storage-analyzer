@@ -20,7 +20,8 @@ Dokumentasi teknis lengkap aplikasi iOS **Storage Analyzer** (`com.storageanalyz
 - **Konfigurasi & CI/CD**
   - [`project.yml`](project.yml) — Spesifikasi XcodeGen (`StorageAnalyzer` app target + `StorageAnalyzerTests` unit-test target, iOS `15.0`, `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon`).
   - [`StorageAnalyzer/Resources/Info.plist`](StorageAnalyzer/Resources/Info.plist) — `NSPhotoLibraryUsageDescription` dan `PHPhotoLibraryPreventAutomaticLimitedAccessAlert = true` (supaya alert akses terbatas dikontrol manual lewat banner UI).
-  - [`.github/workflows/build-ipa.yml`](.github/workflows/build-ipa.yml) — GitHub Actions workflow (`macos-15`, Xcode terbaru, `brew install xcodegen`, `xcodegen generate`, `xcodebuild` release unsigned `iphoneos`, packaging `Payload/StorageAnalyzer.app` → `StorageAnalyzer.ipa`, upload artifact `StorageAnalyzer-ipa`).
+  - [`.github/workflows/build-ipa.yml`](.github/workflows/build-ipa.yml) — GitHub Actions workflow (`macos-15`, Xcode terbaru, `brew install xcodegen`, `xcodegen generate`, **menjalankan `xcodebuild test` di iOS Simulator sebelum build IPA**, `xcodebuild` release unsigned `iphoneos`, packaging `Payload/StorageAnalyzer.app` → `StorageAnalyzer.ipa`, upload artifact `StorageAnalyzer-ipa`).
+  - [`StorageAnalyzer/Resources/en.lproj/Localizable.strings`](StorageAnalyzer/Resources/en.lproj/Localizable.strings), [`StorageAnalyzer/Resources/id.lproj/Localizable.strings`](StorageAnalyzer/Resources/id.lproj/Localizable.strings), `InfoPlist.strings` — Lokalisasi penuh Bahasa Indonesia & Inggris (`L10n`).
   - [`.gitignore`](.gitignore) — Ignore `*.xcodeproj/`, `DerivedData/`, `build/`, `*.ipa`, `.DS_Store`.
 - **App Entry & Assets**
   - [`StorageAnalyzer/App/StorageAnalyzerApp.swift`](StorageAnalyzer/App/StorageAnalyzerApp.swift)
@@ -33,6 +34,7 @@ Dokumentasi teknis lengkap aplikasi iOS **Storage Analyzer** (`com.storageanalyz
   - [`StorageAnalyzer/Models/SwipeSessionModels.swift`](StorageAnalyzer/Models/SwipeSessionModels.swift) — `SwipeSessionFilter`, `SwipeDecision`, dan `SwipeProgressStore` (`UserDefaults`).
   - [`StorageAnalyzer/Models/SimilarMediaModels.swift`](StorageAnalyzer/Models/SimilarMediaModels.swift) — `SimilaritySensitivity`, `SimilarPhotoGroup`, `SimilarClusteringEngine` (clustering berjendela temporal/dimensi O(N) & auto best-shot), dan `SimilarAnalysisCache`.
   - [`StorageAnalyzer/Models/VideoCompressionModels.swift`](StorageAnalyzer/Models/VideoCompressionModels.swift) — `VideoCompressionPreset` (`Hemat Maksimal` 720p HEVC, `Seimbang` 1080p HEVC, `Kualitas Tinggi` HEVC), `VideoCompressionEstimate`, dan `VideoCompressionResult`.
+  - [`StorageAnalyzer/Models/LocalizationSupport.swift`](StorageAnalyzer/Models/LocalizationSupport.swift) — Helper `L10n` lintas target & unit test.
 - **Services**
   - [`StorageAnalyzer/Services/PhotoLibraryService.swift`](StorageAnalyzer/Services/PhotoLibraryService.swift)
   - [`StorageAnalyzer/Services/ScanMetadataCache.swift`](StorageAnalyzer/Services/ScanMetadataCache.swift)
@@ -47,6 +49,8 @@ Dokumentasi teknis lengkap aplikasi iOS **Storage Analyzer** (`com.storageanalyz
   - [`StorageAnalyzer/Views/SummaryCockpitView.swift`](StorageAnalyzer/Views/SummaryCockpitView.swift) — Tab 1 (`Ringkasan`): `.insetGrouped` Apple iPhone Storage Dashboard Cockpit + peluncuran langsung Swipe, Foto Mirip & Buram, dan Jelajah.
   - [`StorageAnalyzer/Views/SimilarPhotosView.swift`](StorageAnalyzer/Views/SimilarPhotosView.swift) — Tampilan *Foto Mirip & Buram*: perbandingan horizontal ber-badge *Terbaik*, tombol 1-ketuk *Pilih Semua Duplikat (Sisakan Terbaik)*, grid *Foto Buram*, dan sinkronisasi keranjang.
   - [`StorageAnalyzer/Views/VideoCompressorView.swift`](StorageAnalyzer/Views/VideoCompressorView.swift) — Daftar video > 30 MB & studio kompresi HEVC 3 preset dengan estimasi ukuran langsung, progres real-time, dan alur hapus aman video asli.
+  - [`StorageAnalyzer/Views/AboutPrivacySheetView.swift`](StorageAnalyzer/Views/AboutPrivacySheetView.swift) — Sheet **Tentang & Privasi** + Pengaturan Cepat (kepadatan grid, sensitivitas mirip, hapus cache) dan tombol bagikan pencapaian.
+  - [`StorageAnalyzer/Views/Components/CleanupShareCard.swift`](StorageAnalyzer/Views/Components/CleanupShareCard.swift) — Generator kartu pencapaian Apple-minimalis (`UIGraphicsImageRenderer`) & native `UIActivityViewController`.
   - [`StorageAnalyzer/Views/GalleryView.swift`](StorageAnalyzer/Views/GalleryView.swift) — Tab 2 (`Jelajah`): full-bleed Explorer grid & detail list.
   - [`StorageAnalyzer/Views/SwipeTriageView.swift`](StorageAnalyzer/Views/SwipeTriageView.swift) — Tab 3 (`Swipe`): pengalaman Swipe-to-Clean lengkap dengan pemilih sesi, dek kartu spring-physics, ringkasan selesai, dan sinkronisasi keranjang.
   - [`StorageAnalyzer/Views/MediaThumbnailView.swift`](StorageAnalyzer/Views/MediaThumbnailView.swift)
@@ -174,7 +178,7 @@ Aplikasi menggunakan pola **Clean MVVM berbasis protocol injection**:
 
 ## 7. Unit Tests & Status Verifikasi
 
-[`StorageAnalyzerTests/GalleryViewModelTests.swift`](StorageAnalyzerTests/GalleryViewModelTests.swift) mencakup 10 skenario test dengan mock services (`MockPhotoLibraryService`, `MockThumbnailCache`):
+[`StorageAnalyzerTests/GalleryViewModelTests.swift`](StorageAnalyzerTests/GalleryViewModelTests.swift) mencakup 17 skenario test dengan mock services (`MockPhotoLibraryService`, `MockThumbnailCache`, `MockSimilarMediaService`, `MockVideoCompressionService`):
 1. `testAuthorizationStateMapping`
 2. `testMultiDimensionalFilteringAndSorting`
 3. `testTimeGroupingAndSectionSelectAll`
@@ -185,10 +189,16 @@ Aplikasi menggunakan pola **Clean MVVM berbasis protocol injection**:
 8. `testInstantCacheHydrationAndDeltaSync`
 9. `testScanMetadataCacheRoundTrip`
 10. `testGridDensityAndDragSelectionHelpers`
+11. `testSwipeSessionFilteringAndOnThisDay`
+12. `testSwipeTriageSyncsBasketUndoPersistenceAndNextMonth`
+13. `testWindowedClusteringAndBestShotSelection`
+14. `testImageSharpnessEvaluatorDistinguishesSharpVsFlatBlur`
+15. `testSimilarAnalysisCacheRoundTripAndBestShotSwapInViewModel`
+16. `testVideoCompressionEstimationAndOriginalDeletionSavingsFlow`
+17. `testLocalizationKeysShareCardRendererAndCacheClear`
 
 **Status Verifikasi Teraktual:**
-- Build release unsigned `.ipa` via GitHub Actions (`macos-15`, Xcode 26.3) pada commit `8ec6273` terverifikasi sukses (`StorageAnalyzer-ipa`).
-- `StorageAnalyzerTests` belum dijalankan di CI maupun di Windows lokal.
+- Pipeline CI `.github/workflows/build-ipa.yml` sekarang otomatis menjalankan `xcodebuild test` (`StorageAnalyzerTests`) pada iOS Simulator sebelum melakukan build release unsigned `.ipa`.
 
 ---
 

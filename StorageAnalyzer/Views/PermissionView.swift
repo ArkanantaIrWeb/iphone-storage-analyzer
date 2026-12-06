@@ -37,12 +37,12 @@ struct PermissionView: View {
                 featureRow(
                     icon: "lock.shield.fill",
                     color: Color(UIColor.systemGreen),
-                    text: "100% diproses di iPhone Anda. Foto & video tidak pernah dikirim ke mana pun."
+                    text: L10n.tr("permission.feature.privacy")
                 )
                 featureRow(
                     icon: "sparkles",
                     color: Color(UIColor.systemBlue),
-                    text: "Langsung temukan video besar & screenshot yang bikin memori penuh."
+                    text: L10n.tr("permission.feature.smart")
                 )
             }
             .padding(14)
@@ -81,7 +81,7 @@ struct PermissionView: View {
         switch authorizationState {
         case .notDetermined:
             Button(action: onRequestAccess) {
-                Text("Izinkan Akses Galeri")
+                Text(L10n.tr("permission.allow_button"))
                     .font(.system(size: 17, weight: .semibold))
                     .frame(maxWidth: .infinity)
             }
@@ -91,14 +91,14 @@ struct PermissionView: View {
         case .denied:
             VStack(spacing: 12) {
                 Button(action: onOpenSettings) {
-                    Label("Buka Pengaturan", systemImage: "gear")
+                    Label(L10n.tr("permission.open_settings"), systemImage: "gear")
                         .font(.system(size: 17, weight: .semibold))
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
 
-                Text("Aktifkan izin Foto di Pengaturan → Storage Analyzer → Foto.")
+                Text(L10n.tr("permission.denied_hint"))
                     .font(.caption)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
@@ -108,7 +108,7 @@ struct PermissionView: View {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundColor(.orange)
-                Text("Akses galeri dibatasi oleh pengaturan perangkat (Screen Time / MDM).")
+                Text(L10n.tr("permission.restricted_hint"))
                     .font(.footnote)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.leading)
@@ -128,26 +128,26 @@ struct PermissionView: View {
     private var titleText: String {
         switch authorizationState {
         case .notDetermined:
-            return "Rapikan Memori iPhone"
+            return L10n.tr("permission.title.not_determined")
         case .denied:
-            return "Butuh Izin Akses Foto"
+            return L10n.tr("permission.title.denied")
         case .restricted:
-            return "Akses Foto Dibatasi"
+            return L10n.tr("permission.title.restricted")
         case .authorized, .limited:
-            return "Siap Memeriksa"
+            return L10n.tr("permission.title.ready")
         }
     }
 
     private var subtitleText: String {
         switch authorizationState {
         case .notDetermined:
-            return "Cek video & foto apa saja yang paling memakan ruang penyimpanan, lalu bersihkan dengan aman."
+            return L10n.tr("permission.subtitle.not_determined")
         case .denied:
-            return "Izin akses galeri masih mati. Izinkan akses Baca & Tulis di Pengaturan agar bisa melihat ukuran file dan menghapusnya."
+            return L10n.tr("permission.subtitle.denied")
         case .restricted:
-            return "Pembatasan sistem mencegah aplikasi ini mengakses galeri foto Anda."
+            return L10n.tr("permission.subtitle.restricted")
         case .authorized, .limited:
-            return "Galeri Anda siap diperiksa."
+            return L10n.tr("permission.subtitle.ready")
         }
     }
 }

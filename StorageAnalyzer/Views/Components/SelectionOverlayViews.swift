@@ -9,7 +9,7 @@ struct FloatingSelectionBarView: View {
     var body: some View {
         HStack(spacing: 12) {
             HStack(spacing: 5) {
-                Text("\(selectedCount) Dipilih")
+                Text(L10n.format("selection.selected_count", selectedCount))
                     .font(.subheadline.bold().monospacedDigit())
                     .foregroundStyle(.primary)
 
@@ -27,7 +27,7 @@ struct FloatingSelectionBarView: View {
             Spacer(minLength: 8)
 
             Button(action: onReview) {
-                Text("Tinjau")
+                Text(L10n.tr("selection.review"))
                     .font(.subheadline.bold())
                     .foregroundStyle(.white)
                     .padding(.horizontal, 18)
@@ -54,34 +54,55 @@ struct FloatingSelectionBarView: View {
     }
 }
 
-/// Subtle top confirmation banner shown immediately after items are deleted.
+/// Subtle top confirmation banner shown immediately after items are deleted, with optional share CTA > 50 MB.
 struct DeletionToastView: View {
     let message: String
+    let canShare: Bool
+    let onShare: () -> Void
     let onDismiss: () -> Void
 
     var body: some View {
-        Button(action: onDismiss) {
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.subheadline.bold())
-                    .foregroundStyle(.green)
+        HStack(spacing: 10) {
+            Button(action: onDismiss) {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.green)
 
-                Text(message)
-                    .font(.subheadline.bold().monospacedDigit())
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
+                    Text(message)
+                        .font(.subheadline.bold().monospacedDigit())
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(.ultraThinMaterial)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(Color(UIColor.separator).opacity(0.35), lineWidth: 0.5)
-            )
-            .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 3)
+            .buttonStyle(.plain)
+
+            if canShare {
+                Button(action: onShare) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.caption.bold())
+                        Text(L10n.tr("action.share"))
+                            .font(.caption.bold())
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.blue))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.tr("action.share_achievement"))
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial)
+        .clipShape(Capsule())
+        .overlay(
+            Capsule()
+                .stroke(Color(UIColor.separator).opacity(0.35), lineWidth: 0.5)
+        )
+        .shadow(color: Color.black.opacity(0.10), radius: 8, x: 0, y: 3)
         .padding(.top, 8)
     }
 }
@@ -92,6 +113,7 @@ struct SelectionChromeModifier: ViewModifier {
     @ObservedObject var viewModel: GalleryViewModel
     let showsFloatingBar: Bool
     @State private var isShowingReviewSheet = false
+    @State private var sharePayload: ShareAchievementPayload?
 
     func body(content: Content) -> some View {
         ZStack {
@@ -99,11 +121,20 @@ struct SelectionChromeModifier: ViewModifier {
 
             if let toastMessage = viewModel.freedToastMessage {
                 VStack {
-                    DeletionToastView(message: toastMessage) {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            viewModel.dismissFreedToast()
+                    DeletionToastView(
+                        message: toastMessage,
+                        canShare: viewModel.canShareLastAchievement,
+                        onShare: {
+                            sharePayload = ShareAchievementPayload(
+                                formattedSize: viewModel.formattedLastFreedSize
+                            )
+                        },
+                        onDismiss: {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                viewModel.dismissFreedToast()
+                            }
                         }
-                    }
+                    )
                     Spacer()
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
@@ -130,14 +161,17 @@ struct SelectionChromeModifier: ViewModifier {
         .sheet(isPresented: $isShowingReviewSheet) {
             ReviewBasketSheetView(viewModel: viewModel)
         }
+        .sheet(item: $sharePayload) { payload in
+            ActivityShareSheet(items: payload.activityItems)
+        }
         .alert(
-            "Gagal Menghapus",
+            L10n.tr("alert.delete_failed"),
             isPresented: Binding(
                 get: { viewModel.deletionErrorMessage != nil },
                 set: { if !$0 { viewModel.deletionErrorMessage = nil } }
             )
         ) {
-            Button("OK", role: .cancel) {
+            Button(L10n.tr("action.ok"), role: .cancel) {
                 viewModel.deletionErrorMessage = nil
             }
         } message: {

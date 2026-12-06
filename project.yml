@@ -3,6 +3,10 @@ options:
   bundleIdPrefix: com.storageanalyzer
   deploymentTarget:
     iOS: "15.0"
+  developmentLanguage: en
+  knownRegions:
+    - en
+    - id
 settings:
   base:
     SWIFT_VERSION: "5.5"

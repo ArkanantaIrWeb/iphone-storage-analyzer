@@ -4,6 +4,9 @@ import SwiftUI
 struct SummaryCockpitView: View {
     @ObservedObject var viewModel: GalleryViewModel
 
+    @State private var isShowingAboutSheet = false
+    @State private var sharePayload: ShareAchievementPayload?
+
     var body: some View {
         List {
             if viewModel.authorizationState == .limited {
@@ -20,9 +23,18 @@ struct SummaryCockpitView: View {
         }
         .listStyle(.insetGrouped)
         .selectionFloatingChrome(viewModel: viewModel)
-        .navigationTitle("Ringkasan")
+        .navigationTitle(L10n.tr("tab.summary"))
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button {
+                    isShowingAboutSheet = true
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .accessibilityLabel(L10n.tr("about.a11y.open"))
+            }
+
             ToolbarItem(placement: .navigationBarTrailing) {
                 SummaryScanControlButton(
                     scanProgress: viewModel.scanProgressState,
@@ -36,6 +48,12 @@ struct SummaryCockpitView: View {
                 )
             }
         }
+        .sheet(isPresented: $isShowingAboutSheet) {
+            AboutPrivacySheetView(viewModel: viewModel)
+        }
+        .sheet(item: $sharePayload) { payload in
+            ActivityShareSheet(items: payload.activityItems)
+        }
     }
 
     // MARK: - Sections
@@ -46,16 +64,16 @@ struct SummaryCockpitView: View {
                 SettingsIconBadge(systemImage: "photo.on.rectangle.angled", color: .blue)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Akses Galeri Terbatas")
+                    Text(L10n.tr("summary.limited_title"))
                         .font(.subheadline.bold())
-                    Text("Hanya foto terpilih yang diperiksa.")
+                    Text(L10n.tr("summary.limited_subtitle"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
                 Spacer()
 
-                Button("Atur", action: viewModel.presentLimitedLibraryPicker)
+                Button(L10n.tr("action.settings"), action: viewModel.presentLimitedLibraryPicker)
                     .font(.subheadline.bold())
             }
             .padding(.vertical, 2)
@@ -72,8 +90,13 @@ struct SummaryCockpitView: View {
                 reclaimableEstimate: viewModel.quickCleanupStats.formattedReclaimableEstimate,
                 lifetimeFreedBytes: viewModel.lifetimeFreedBytes,
                 formattedLifetimeFreed: viewModel.formattedLifetimeFreedSize,
+                canShareLastAchievement: viewModel.canShareLastAchievement,
+                formattedLastFreedSize: viewModel.formattedLastFreedSize,
                 segments: viewModel.librarySegments,
-                onCancelScan: viewModel.cancelScan
+                onCancelScan: viewModel.cancelScan,
+                onShareAchievement: {
+                    sharePayload = ShareAchievementPayload(formattedSize: viewModel.formattedLastFreedSize)
+                }
             )
         }
     }
@@ -85,10 +108,10 @@ struct SummaryCockpitView: View {
                     QuickCleanupRowView(
                         iconName: "video.fill",
                         iconColor: .blue,
-                        title: "Video Terbesar",
-                        subtitle: "Video di atas 50 MB",
+                        title: L10n.tr("summary.quick.big_videos"),
+                        subtitle: L10n.tr("summary.quick.big_videos_sub"),
                         trailingPrimary: viewModel.quickCleanupStats.formattedBigVideoSize,
-                        trailingSecondary: "\(viewModel.quickCleanupStats.bigVideoCount) item",
+                        trailingSecondary: L10n.format("format.item_count", viewModel.quickCleanupStats.bigVideoCount),
                         isPlaceholder: false
                     )
                 }
@@ -100,10 +123,10 @@ struct SummaryCockpitView: View {
             }
             .contextMenu {
                 Button(action: viewModel.openSwipeForBigVideos) {
-                    Label("Mulai Swipe", systemImage: "rectangle.stack.fill")
+                    Label(L10n.tr("summary.start_swipe"), systemImage: "rectangle.stack.fill")
                 }
                 Button(action: viewModel.openBigVideosInExplorer) {
-                    Label("Lihat di Jelajah", systemImage: "photo.on.rectangle.angled")
+                    Label(L10n.tr("summary.view_explorer"), systemImage: "photo.on.rectangle.angled")
                 }
             }
 
@@ -113,14 +136,14 @@ struct SummaryCockpitView: View {
                 QuickCleanupRowView(
                     iconName: "square.on.square",
                     iconColor: .purple,
-                    title: "Foto Mirip & Buram",
-                    subtitle: "Deteksi kemiripan on-device",
+                    title: L10n.tr("summary.quick.similar_blurry"),
+                    subtitle: L10n.tr("summary.quick.similar_blurry_sub"),
                     trailingPrimary: viewModel.similarAnalysisResult != nil
                         ? viewModel.formattedSimilarAndBlurryReclaimableSize
-                        : "Pindai",
+                        : L10n.tr("summary.quick.similar_scan_badge"),
                     trailingSecondary: viewModel.similarAnalysisResult != nil
-                        ? "\(viewModel.similarAndBlurryTotalCandidateCount) item"
-                        : "Apple Vision",
+                        ? L10n.format("format.item_count", viewModel.similarAndBlurryTotalCandidateCount)
+                        : L10n.tr("summary.quick.similar_engine_badge"),
                     isPlaceholder: false,
                     showsChevron: false
                 )
@@ -131,10 +154,10 @@ struct SummaryCockpitView: View {
                     QuickCleanupRowView(
                         iconName: "camera.viewfinder",
                         iconColor: .orange,
-                        title: "Screenshot & Rekam Layar",
-                        subtitle: "Tangkapan & rekaman layar",
+                        title: L10n.tr("summary.quick.screenshots"),
+                        subtitle: L10n.tr("summary.quick.screenshots_sub"),
                         trailingPrimary: viewModel.quickCleanupStats.formattedScreenshotAndRecordingSize,
-                        trailingSecondary: "\(viewModel.quickCleanupStats.screenshotAndRecordingCount) item",
+                        trailingSecondary: L10n.format("format.item_count", viewModel.quickCleanupStats.screenshotAndRecordingCount),
                         isPlaceholder: false
                     )
                 }
@@ -146,10 +169,10 @@ struct SummaryCockpitView: View {
             }
             .contextMenu {
                 Button(action: viewModel.openSwipeForScreenshots) {
-                    Label("Mulai Swipe", systemImage: "rectangle.stack.fill")
+                    Label(L10n.tr("summary.start_swipe"), systemImage: "rectangle.stack.fill")
                 }
                 Button(action: viewModel.openScreenshotsAndRecordingsInExplorer) {
-                    Label("Lihat di Jelajah", systemImage: "photo.on.rectangle.angled")
+                    Label(L10n.tr("summary.view_explorer"), systemImage: "photo.on.rectangle.angled")
                 }
             }
 
@@ -159,16 +182,16 @@ struct SummaryCockpitView: View {
                 QuickCleanupRowView(
                     iconName: "arrow.down.right.and.arrow.up.left",
                     iconColor: .teal,
-                    title: "Kompres Video Hemat Ruang",
-                    subtitle: "Perkecil ke HEVC tanpa kehilangan metadata",
+                    title: L10n.tr("summary.quick.compress_videos"),
+                    subtitle: L10n.tr("summary.quick.compress_videos_sub"),
                     trailingPrimary: viewModel.quickCleanupStats.formattedCompressibleVideoSize,
-                    trailingSecondary: "\(viewModel.quickCleanupStats.compressibleVideoCount) video",
+                    trailingSecondary: L10n.format("format.video_count", viewModel.quickCleanupStats.compressibleVideoCount),
                     isPlaceholder: false,
                     showsChevron: false
                 )
             }
         } header: {
-            Text("Pembersihan Cepat")
+            Text(L10n.tr("summary.section.quick_cleanup"))
         }
     }
 
@@ -191,20 +214,20 @@ struct SummaryCockpitView: View {
                     AllMonthsListView(viewModel: viewModel)
                 } label: {
                     HStack {
-                        Text("Semua Bulan")
+                        Text(L10n.tr("summary.all_months"))
                             .font(.subheadline.bold())
                             .foregroundStyle(.blue)
                         Spacer()
-                        Text("\(viewModel.allMonthsBySize.count) bulan")
+                        Text(L10n.format("format.month_count", viewModel.allMonthsBySize.count))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 }
             }
         } header: {
-            Text("Berdasarkan Bulan")
+            Text(L10n.tr("summary.section.by_month"))
         } footer: {
-            Text("Ketuk bulan untuk melihat di Jelajah, atau ketuk Swipe untuk memilah satu per satu.")
+            Text(L10n.tr("summary.months_footer"))
         }
     }
 }
@@ -219,8 +242,11 @@ private struct SummaryHeroContentView: View {
     let reclaimableEstimate: String
     let lifetimeFreedBytes: Int64
     let formattedLifetimeFreed: String
+    let canShareLastAchievement: Bool
+    let formattedLastFreedSize: String
     let segments: [StorageSegment]
     let onCancelScan: () -> Void
+    let onShareAchievement: () -> Void
 
     private var isColdScanRunning: Bool {
         scanProgress.phase.isScanning && !scanProgress.isBackgroundDeltaSync
@@ -235,7 +261,7 @@ private struct SummaryHeroContentView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
-                        Text("Galeri Foto")
+                        Text(L10n.tr("summary.hero_title"))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
 
@@ -243,7 +269,7 @@ private struct SummaryHeroContentView: View {
                             HStack(spacing: 4) {
                                 ProgressView()
                                     .scaleEffect(0.65)
-                                Text("Menyinkronkan...")
+                                Text(L10n.tr("scan.syncing"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -256,8 +282,8 @@ private struct SummaryHeroContentView: View {
 
                     Text(
                         isColdScanRunning
-                            ? "\(scanProgress.scannedCount) dari \(scanProgress.totalCount) item"
-                            : "\(itemCount) item · \(formattedLocalSize) di iPhone"
+                            ? L10n.format("scan.progress_count", scanProgress.scannedCount, scanProgress.totalCount)
+                            : L10n.format("summary.hero_subtitle", itemCount, formattedLocalSize)
                     )
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -280,7 +306,7 @@ private struct SummaryHeroContentView: View {
 
                         Spacer()
 
-                        Button("Berhenti", action: onCancelScan)
+                        Button(L10n.tr("action.stop"), action: onCancelScan)
                             .font(.caption.bold())
                             .foregroundStyle(.red)
                     }
@@ -290,7 +316,7 @@ private struct SummaryHeroContentView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Label("Potensi Ruang Bisa Dihemat", systemImage: "sparkles")
+                        Label(L10n.tr("summary.reclaimable_potential"), systemImage: "sparkles")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -300,13 +326,31 @@ private struct SummaryHeroContentView: View {
                     }
 
                     HStack {
-                        Label("Dihemat Sepanjang Waktu", systemImage: "checkmark.seal.fill")
+                        Label(L10n.tr("summary.lifetime_freed_label"), systemImage: "checkmark.seal.fill")
                             .font(.footnote)
                             .foregroundStyle(.green)
                         Spacer()
-                        Text(lifetimeFreedBytes > 0 ? "\(formattedLifetimeFreed) dihemat" : "Belum ada")
-                            .font(.footnote.bold().monospacedDigit())
-                            .foregroundStyle(.primary)
+                        Text(
+                            lifetimeFreedBytes > 0
+                                ? L10n.format("summary.lifetime_freed_value", formattedLifetimeFreed)
+                                : L10n.tr("summary.lifetime_none")
+                        )
+                        .font(.footnote.bold().monospacedDigit())
+                        .foregroundStyle(.primary)
+                    }
+
+                    if canShareLastAchievement {
+                        Button(action: onShareAchievement) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "square.and.arrow.up")
+                                    .font(.caption.bold())
+                                Text("\(L10n.tr("action.share_achievement")) (\(formattedLastFreedSize))")
+                                    .font(.caption.bold().monospacedDigit())
+                            }
+                            .foregroundStyle(.blue)
+                            .padding(.top, 4)
+                        }
+                        .buttonStyle(.borderless)
                     }
                 }
             }
@@ -397,7 +441,7 @@ private struct SummaryMonthRowView: View {
                         Text(month.title)
                             .font(.body)
                             .foregroundStyle(.primary)
-                        Text("\(month.itemCount) item")
+                        Text(L10n.format("format.item_count", month.itemCount))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
@@ -417,10 +461,10 @@ private struct SummaryMonthRowView: View {
         }
         .contextMenu {
             Button(action: onLaunchSwipe) {
-                Label("Mulai Swipe", systemImage: "rectangle.stack.fill")
+                Label(L10n.tr("summary.start_swipe"), systemImage: "rectangle.stack.fill")
             }
             Button(action: onOpenExplorer) {
-                Label("Lihat di Jelajah", systemImage: "photo.on.rectangle.angled")
+                Label(L10n.tr("summary.view_explorer"), systemImage: "photo.on.rectangle.angled")
             }
         }
     }
@@ -444,11 +488,11 @@ private struct AllMonthsListView: View {
                     )
                 }
             } footer: {
-                Text("Diurutkan dari bulan dengan penggunaan penyimpanan terbesar.")
+                Text(L10n.tr("summary.all_months_footer"))
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle("Semua Bulan")
+        .navigationTitle(L10n.tr("summary.all_months"))
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -458,7 +502,7 @@ private struct SwipeLaunchPillButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text("Swipe")
+            Text(L10n.tr("tab.swipe"))
                 .font(.caption.bold())
                 .foregroundStyle(.blue)
                 .padding(.horizontal, 10)
@@ -469,7 +513,7 @@ private struct SwipeLaunchPillButton: View {
                 )
         }
         .buttonStyle(.borderless)
-        .accessibilityLabel("Mulai Swipe")
+        .accessibilityLabel(L10n.tr("summary.start_swipe"))
     }
 }
 
@@ -482,19 +526,19 @@ private struct SummaryScanControlButton: View {
     var body: some View {
         if scanProgress.phase.isScanning && !scanProgress.isBackgroundDeltaSync {
             Button(action: onCancel) {
-                Label("Hentikan Scan", systemImage: "xmark.circle")
+                Label(L10n.tr("scan.stop"), systemImage: "xmark.circle")
                     .labelStyle(.iconOnly)
             }
         } else {
             Menu {
                 Button(action: onQuickRefresh) {
-                    Label("Segarkan Cepat", systemImage: "arrow.clockwise")
+                    Label(L10n.tr("scan.quick_refresh"), systemImage: "arrow.clockwise")
                 }
                 Button(action: onFullRescan) {
-                    Label("Scan Ulang Total (Hapus Cache)", systemImage: "arrow.triangle.2.circlepath")
+                    Label(L10n.tr("scan.full_rescan"), systemImage: "arrow.triangle.2.circlepath")
                 }
             } label: {
-                Label("Opsi Scan", systemImage: "arrow.clockwise")
+                Label(L10n.tr("scan.options"), systemImage: "arrow.clockwise")
                     .labelStyle(.iconOnly)
             }
         }

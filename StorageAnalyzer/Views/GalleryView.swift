@@ -50,12 +50,12 @@ struct GalleryView: View {
         }
         .selectionFloatingChrome(viewModel: viewModel)
         .background(Color(UIColor.systemBackground).ignoresSafeArea())
-        .navigationTitle("Jelajah")
+        .navigationTitle(L10n.tr("tab.explore"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
                 if viewModel.selectedCount > 0 {
-                    Button("Batal Pilih") {
+                    Button(L10n.tr("action.deselect")) {
                         withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82)) {
                             viewModel.clearSelection()
                         }
@@ -63,7 +63,7 @@ struct GalleryView: View {
                     .font(.subheadline)
                     .foregroundStyle(.blue)
                 } else {
-                    Button(viewModel.isSelectionMode ? "Selesai" : "Pilih") {
+                    Button(viewModel.isSelectionMode ? L10n.tr("action.done") : L10n.tr("action.select")) {
                         viewModel.toggleSelectionMode()
                     }
                     .font(.body)
@@ -249,16 +249,16 @@ struct GalleryView: View {
                 viewModel.displayMode = .list
             } label: {
                 if viewModel.displayMode == .list {
-                    Label("Daftar Detail", systemImage: "checkmark")
+                    Label(L10n.tr("display.list"), systemImage: "checkmark")
                 } else {
-                    Label("Daftar Detail", systemImage: "list.bullet")
+                    Label(L10n.tr("display.list"), systemImage: "list.bullet")
                 }
             }
         } label: {
             Image(systemName: viewModel.displayMode == .grid ? "square.grid.3x3" : "list.bullet")
                 .foregroundColor(Color(UIColor.systemBlue))
         }
-        .accessibilityLabel("Tata Letak Galeri")
+        .accessibilityLabel(L10n.tr("explorer.layout"))
     }
 
     // MARK: - Interaction Handlers
@@ -443,7 +443,7 @@ private struct ExplorerScanStatusStrip: View {
                 HStack(spacing: 6) {
                     ProgressView()
                         .scaleEffect(0.75)
-                    Text("Menyinkronkan...")
+                    Text(L10n.tr("scan.syncing"))
                         .font(.caption.bold())
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -463,7 +463,7 @@ private struct ExplorerScanStatusStrip: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
 
-                    Button("Stop", action: onCancel)
+                    Button(L10n.tr("action.stop"), action: onCancel)
                         .font(.caption.bold())
                         .foregroundStyle(.red)
                 }
@@ -487,20 +487,20 @@ private struct ScanControlToolbarButton: View {
                 Image(systemName: "xmark.circle")
                     .foregroundColor(Color(UIColor.systemBlue))
             }
-            .accessibilityLabel("Hentikan Scan")
+            .accessibilityLabel(L10n.tr("scan.stop"))
         } else {
             Menu {
                 Button(action: onQuickRefresh) {
-                    Label("Segarkan Cepat", systemImage: "arrow.clockwise")
+                    Label(L10n.tr("scan.quick_refresh"), systemImage: "arrow.clockwise")
                 }
                 Button(action: onFullRescan) {
-                    Label("Scan Ulang Total (Hapus Cache)", systemImage: "arrow.triangle.2.circlepath")
+                    Label(L10n.tr("scan.full_rescan"), systemImage: "arrow.triangle.2.circlepath")
                 }
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .foregroundColor(Color(UIColor.systemBlue))
             }
-            .accessibilityLabel("Opsi Scan Ulang")
+            .accessibilityLabel(L10n.tr("scan.options"))
         }
     }
 }
@@ -570,7 +570,7 @@ private struct GalleryEmptyStateView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.counterclockwise")
                             .font(.system(size: 13, weight: .semibold))
-                        Text("Reset Filter")
+                        Text(L10n.tr("explorer.empty.reset_filter"))
                             .font(.system(size: 14, weight: .semibold))
                     }
                     .foregroundColor(.white)
@@ -583,7 +583,7 @@ private struct GalleryEmptyStateView: View {
             } else if !scanProgress.phase.isScanning && !hasAnyItems {
                 if authorizationState == .limited {
                     Button(action: onSelectPhotos) {
-                        Text("Pilih Foto")
+                        Text(L10n.tr("explorer.empty.choose_photos"))
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(.white)
                             .padding(.horizontal, 18)
@@ -593,7 +593,7 @@ private struct GalleryEmptyStateView: View {
                     .buttonStyle(.plain)
                     .padding(.top, 4)
                 } else {
-                    Button("Scan Ulang Galeri", action: onRescan)
+                    Button(L10n.tr("explorer.empty.rescan"), action: onRescan)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(Color(UIColor.systemBlue))
                         .padding(.top, 4)
@@ -610,24 +610,26 @@ private struct GalleryEmptyStateView: View {
 
     private var title: String {
         if scanProgress.phase.isScanning {
-            return "Sedang Memeriksa Galeri…"
+            return L10n.tr("explorer.empty.scanning_title")
         }
         if !hasAnyItems {
-            return authorizationState == .limited ? "Belum Ada Foto Dipilih" : "Galeri Kosong"
+            return authorizationState == .limited
+                ? L10n.tr("explorer.empty.limited_title")
+                : L10n.tr("explorer.empty.library_title")
         }
-        return "Tidak Ada File yang Cocok"
+        return L10n.tr("explorer.empty.filtered_title")
     }
 
     private var subtitle: String {
         if scanProgress.phase.isScanning {
-            return "Video berukuran besar akan ditampilkan terlebih dahulu…"
+            return L10n.tr("explorer.empty.scanning_sub")
         }
         if !hasAnyItems {
             return authorizationState == .limited
-                ? "Pilih beberapa foto agar bisa memeriksa penggunaan ruang penyimpanannya."
-                : "Tidak ditemukan foto atau video di galeri Anda."
+                ? L10n.tr("explorer.empty.limited_sub")
+                : L10n.tr("explorer.empty.library_sub")
         }
-        return "Coba ubah atau reset filter ukuran, tanggal, atau tipe media."
+        return L10n.tr("explorer.empty.filtered_sub")
     }
 }
 

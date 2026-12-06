@@ -77,31 +77,31 @@ struct ExplorerFilterSheetView: View {
         NavigationView {
             Form {
                 Section {
-                    Picker("Tipe Media", selection: $selectedMediaType) {
+                    Picker(L10n.tr("explorer.filter_sheet.media_type"), selection: $selectedMediaType) {
                         ForEach(MediaTypeFilter.allCases) { type in
                             Text(type.title).tag(type)
                         }
                     }
 
-                    Toggle("Hanya File di iPhone (Tanpa iCloud)", isOn: $localOnly)
+                    Toggle(L10n.tr("explorer.filter_sheet.local_only"), isOn: $localOnly)
                 } header: {
-                    Text("Media & Lokasi")
+                    Text(L10n.tr("explorer.filter_sheet.media_location"))
                 }
 
                 Section {
-                    Picker("Batas Ukuran", selection: $selectedSizePreset) {
-                        Text("Semua Ukuran").tag(SizePresetChoice.all)
-                        Text("> 10 MB").tag(SizePresetChoice.over10MB)
-                        Text("> 50 MB").tag(SizePresetChoice.over50MB)
-                        Text("> 100 MB").tag(SizePresetChoice.over100MB)
-                        Text("> 500 MB").tag(SizePresetChoice.over500MB)
-                        Text("> 1 GB").tag(SizePresetChoice.over1GB)
-                        Text("Rentang Khusus (MB)").tag(SizePresetChoice.custom)
+                    Picker(L10n.tr("explorer.filter_sheet.size_limit"), selection: $selectedSizePreset) {
+                        Text(L10n.tr("size.all")).tag(SizePresetChoice.all)
+                        Text(L10n.tr("size.over_10mb")).tag(SizePresetChoice.over10MB)
+                        Text(L10n.tr("size.over_50mb")).tag(SizePresetChoice.over50MB)
+                        Text(L10n.tr("size.over_100mb")).tag(SizePresetChoice.over100MB)
+                        Text(L10n.tr("size.over_500mb")).tag(SizePresetChoice.over500MB)
+                        Text(L10n.tr("size.over_1gb")).tag(SizePresetChoice.over1GB)
+                        Text(L10n.tr("explorer.filter_sheet.size_custom_range")).tag(SizePresetChoice.custom)
                     }
 
                     if selectedSizePreset == .custom {
                         HStack {
-                            Text("Minimal")
+                            Text(L10n.tr("explorer.filter_sheet.min"))
                             Spacer()
                             TextField("0", text: $minMBText)
                                 .keyboardType(.decimalPad)
@@ -112,9 +112,9 @@ struct ExplorerFilterSheetView: View {
                         }
 
                         HStack {
-                            Text("Maksimal")
+                            Text(L10n.tr("explorer.filter_sheet.max"))
                             Spacer()
-                            TextField("Tanpa batas", text: $maxMBText)
+                            TextField(L10n.tr("explorer.filter_sheet.no_limit"), text: $maxMBText)
                                 .keyboardType(.decimalPad)
                                 .multilineTextAlignment(.trailing)
                                 .font(.body.monospacedDigit())
@@ -123,15 +123,15 @@ struct ExplorerFilterSheetView: View {
                         }
                     }
                 } header: {
-                    Text("Ukuran File")
+                    Text(L10n.tr("explorer.filter_sheet.file_size"))
                 }
 
                 Section {
-                    Toggle("Filter Rentang Tanggal", isOn: $useDateRange)
+                    Toggle(L10n.tr("explorer.filter_sheet.date_toggle"), isOn: $useDateRange)
 
                     if useDateRange {
                         DatePicker(
-                            "Dari",
+                            L10n.tr("explorer.filter_sheet.date_from"),
                             selection: $startDate,
                             in: ...endDate,
                             displayedComponents: [.date]
@@ -139,7 +139,7 @@ struct ExplorerFilterSheetView: View {
                         .datePickerStyle(.compact)
 
                         DatePicker(
-                            "Sampai",
+                            L10n.tr("explorer.filter_sheet.date_to"),
                             selection: $endDate,
                             in: startDate...,
                             displayedComponents: [.date]
@@ -147,7 +147,7 @@ struct ExplorerFilterSheetView: View {
                         .datePickerStyle(.compact)
                     }
                 } header: {
-                    Text("Tanggal Dibuat")
+                    Text(L10n.tr("explorer.filter_sheet.date_section"))
                 }
 
                 Section {
@@ -162,23 +162,23 @@ struct ExplorerFilterSheetView: View {
                     } label: {
                         HStack {
                             Spacer()
-                            Text("Reset Semua Filter")
+                            Text(L10n.tr("explorer.filter_sheet.reset_all"))
                             Spacer()
                         }
                     }
                 }
             }
-            .navigationTitle("Filter")
+            .navigationTitle(L10n.tr("explorer.filter"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Batal") {
+                    Button(L10n.tr("action.cancel")) {
                         dismiss()
                     }
                 }
 
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Terapkan") {
+                    Button(L10n.tr("action.apply")) {
                         applyFilters()
                         dismiss()
                     }
